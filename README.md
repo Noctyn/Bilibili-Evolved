@@ -75,6 +75,17 @@
 
 </details>
 
+> **本分支新增组件 — 官方深色模式 · 跟随系统（`biliAutoDark`）**
+> - 本仓库组件源码与产物：[registry/lib/components/style/auto-dark](./registry/lib/components/style/auto-dark) / [registry/dist/components/style/auto-dark.js](./registry/dist/components/style/auto-dark.js)（[直链导入](https://raw.githubusercontent.com/Noctyn/Bilibili-Evolved/master/registry/dist/components/style/auto-dark.js)）
+> - **独立油猴脚本版**（无需安装 Bilibili-Evolved，零依赖单文件）：[Noctyn/bilibili-auto-dark](https://github.com/Noctyn/bilibili-auto-dark)（[一键安装](https://raw.githubusercontent.com/Noctyn/bilibili-auto-dark/main/bilibili-auto-dark.user.js) · [项目文档与反馈](https://github.com/Noctyn/bilibili-auto-dark#readme)）
+
+<details>
+<summary>📸 点击展开「官方深色模式 · 跟随系统」组件效果预览</summary>
+
+![原生主题菜单集成「跟随系统」开关](images/auto-dark/preview-menu.png)
+
+</details>
+
 # 安装
 需要浏览器装有 [Tampermonkey](https://tampermonkey.net/) 或 [Violentmonkey](https://violentmonkey.github.io/) 插件, 下方表格中挑一个链接安装.
 
