@@ -9,4 +9,4 @@
 
 内置纯前端 B 站 APP 扫码获取 `access_key` 设置弹窗（支持从功能面板「IP 属地设置」小组件或页面授权提示打开），`access_key` 仅保存在本地设置中。
 
-相关项目：[独立油猴脚本版 (bili-ip)](https://github.com/Noctyn/bili-ip) · [Greasy Fork](https://greasyfork.org/zh-CN/scripts/609741)
+相关项目：[独立油猴脚本版 (Noctyn/bili-ip)](https://github.com/Noctyn/bili-ip) · [Greasy Fork](https://greasyfork.org/zh-CN/scripts/609741) · [直链安装油猴脚本](https://raw.githubusercontent.com/Noctyn/bili-ip/main/bili-ip.user.js) · [组件仓库 (Noctyn/Bilibili-Evolved)](https://github.com/Noctyn/Bilibili-Evolved)
