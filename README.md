@@ -43,6 +43,38 @@
 
 </details>
 
+> **本分支新增组件 — 全站 IP 属地显示（`biliIp`）**
+> - 本仓库组件源码与产物：[registry/lib/components/utils/bili-ip](./registry/lib/components/utils/bili-ip) / [registry/dist/components/utils/bili-ip.js](./registry/dist/components/utils/bili-ip.js)
+> - **独立油猴脚本版**（无需安装 Bilibili-Evolved，零依赖单文件）：[Noctyn/bili-ip](https://github.com/Noctyn/bili-ip)（[Greasy Fork](https://greasyfork.org/zh-CN/scripts/609741)）
+
+<details>
+<summary>📸 点击展开「全站 IP 属地显示」组件界面预览</summary>
+
+| 视频详情页 | 评论区与楼中楼 |
+| :---: | :---: |
+| ![视频详情页](images/bili-ip/video.jpg) | ![评论区与楼中楼](images/bili-ip/comments.jpg) |
+
+| 动态与悬浮名片 | 个人主页 |
+| :---: | :---: |
+| ![动态与悬浮名片](images/bili-ip/dynamic-and-hover.jpg) | ![个人主页](images/bili-ip/space-header.jpg) |
+
+![设置与扫码弹窗](images/bili-ip/settings-modal.jpg)
+
+</details>
+
+> **本分支新增组件 — 评论区翻译（`commentTranslate`）**
+> - 本仓库组件源码与产物：[registry/lib/components/utils/comments/comment-translate](./registry/lib/components/utils/comments/comment-translate) / [registry/dist/components/utils/comments/comment-translate.js](./registry/dist/components/utils/comments/comment-translate.js)
+> - **独立油猴脚本版**（无需安装 Bilibili-Evolved，零依赖单文件）：[Noctyn/bili-trans](https://github.com/Noctyn/bili-trans)（[直链安装](https://raw.githubusercontent.com/Noctyn/bili-trans/main/bili-trans.user.js)）
+
+<details>
+<summary>📸 点击展开「评论区翻译」组件效果预览</summary>
+
+| 翻译前 | 替换译文（点击可切回原文） | 双语对照模式 |
+| :---: | :---: | :---: |
+| ![翻译前](images/comment-translate/translate-before.jpg) | ![替换译文](images/comment-translate/translate-after.jpg) | ![双语对照](images/comment-translate/bilingual-mode.jpg) |
+
+</details>
+
 # 安装
 需要浏览器装有 [Tampermonkey](https://tampermonkey.net/) 或 [Violentmonkey](https://violentmonkey.github.io/) 插件, 下方表格中挑一个链接安装.
 
