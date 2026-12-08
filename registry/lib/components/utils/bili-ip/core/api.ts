@@ -1,0 +1,584 @@
+import { apiQueue, sharedCache, TTL_DYN_IP, TTL_HOME_IP, TTL_VIDEO_IP } from './cache'
+import { getBiliIpOptions, gmGetCache, gmRequest, gmSetCache, saveBiliIpOptions } from './env'
+import { normalizeLocation } from './location'
+import { appSign } from './md5'
+import {
+  bytesToBase64,
+  extractDynDetailLocationFromGrpc,
+  grpcFrame,
+  pbBytes,
+  pbInt,
+  pbStr,
+} from './protobuf'
+
+export const APP_KEY_PINK = '1d8b6e7d45233436'
+export const APP_SEC_PINK = '560c52ccd288fed045859ed18bffd973'
+
+export const APP_KEY_LOGIN = '783bbb7264451d82'
+export const APP_SEC_LOGIN = '2653583c8873dea268ab9386918b1d65'
+
+const APPKEY_CACHE_KEY = 'bili_ip_access_key_appkey_v1'
+
+const APP_UA =
+  'Mozilla/5.0 BiliDroid/9.22.0 (bbcallen@gmail.com) os/android model/Pixel 7 mobi_app/android build/9220300 channel/bili innerVer/9220310 osVer/14 network/2'
+
+export interface HomeIpResult {
+  status: 'ok' | 'no_auth' | 'auth_invalid' | 'empty' | 'error'
+  location: string
+  message?: string
+}
+
+export interface OpusDetailMeta {
+  mid: string
+  pubLocationText: string
+  bvid: string | null
+}
+
+function parseJsonSafe(text: string): any {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
+}
+
+function getAppSecForKey(appkey: string): string {
+  if (appkey === APP_KEY_LOGIN) {
+    return APP_SEC_LOGIN
+  }
+  if (appkey === '4409e2ce8ffd12b8') {
+    return '59b43e04ad6965f34319062b478f83dd'
+  }
+  return APP_SEC_PINK
+}
+
+export function parseSpaceTagLocation(data: Record<string, any>): string {
+  const card = data?.data?.card
+  if (!card) {
+    return ''
+  }
+  const tags = [
+    ...(Array.isArray(card.space_tag) ? card.space_tag : []),
+    ...(Array.isArray(card.space_tag_bottom) ? card.space_tag_bottom : []),
+  ]
+  for (const tag of tags) {
+    if (tag && tag.type === 'location' && tag.title) {
+      const loc = normalizeLocation(tag.title)
+      if (loc) {
+        return loc
+      }
+    }
+  }
+  return ''
+}
+
+export function getCachedHomeIp(mid: string | number): HomeIpResult | null {
+  const midStr = String(mid || '').trim()
+  if (!midStr || !/^\d+$/.test(midStr)) {
+    return null
+  }
+  const accessKey = (getBiliIpOptions().accessKey || '').trim()
+  if (!accessKey) {
+    return { status: 'no_auth', location: '' }
+  }
+  const cached = sharedCache.get<HomeIpResult>(`home:${midStr}`)
+  return cached && typeof cached === 'object' ? cached : null
+}
+
+export async function fetchHomeIp(mid: string | number): Promise<HomeIpResult> {
+  const midStr = String(mid || '').trim()
+  if (!midStr || !/^\d+$/.test(midStr)) {
+    return { status: 'error', location: '' }
+  }
+
+  const opts = getBiliIpOptions()
+  const accessKey = (opts.accessKey || '').trim()
+  if (!accessKey) {
+    return { status: 'no_auth', location: '' }
+  }
+
+  const cacheKey = `home:${midStr}`
+  const cached = sharedCache.get<HomeIpResult>(cacheKey)
+  if (cached && typeof cached === 'object') {
+    return cached
+  }
+
+  return apiQueue.run(cacheKey, async () => {
+    const again = sharedCache.get<HomeIpResult>(cacheKey)
+    if (again && typeof again === 'object') {
+      return again
+    }
+
+    const savedAppKey = gmGetCache<string>(APPKEY_CACHE_KEY, '') || APP_KEY_LOGIN
+    const appkeysToTry: Array<[string, string]> = [
+      [APP_KEY_PINK, APP_SEC_PINK],
+      [savedAppKey, getAppSecForKey(savedAppKey)],
+    ]
+
+    for (let idx = 0; idx < appkeysToTry.length; idx++) {
+      const [ak, asec] = appkeysToTry[idx]
+      const qs = appSign(
+        {
+          access_key: accessKey,
+          vmid: midStr,
+          build: 9220300,
+          mobi_app: 'android',
+          platform: 'android',
+          channel: 'bili',
+          c_locale: 'zh_CN',
+          s_locale: 'zh_CN',
+          local_time: 8,
+          ts: Math.floor(Date.now() / 1000),
+        },
+        ak,
+        asec,
+      )
+
+      let res: { status: number; responseText: string; response: any }
+      try {
+        res = await gmRequest({
+          method: 'GET',
+          url: `https://app.bilibili.com/x/v2/space?${qs}`,
+          headers: { 'User-Agent': APP_UA },
+          anonymous: true,
+        })
+      } catch (err: any) {
+        return { status: 'error', location: '', message: err?.message }
+      }
+
+      const json = parseJsonSafe(res.responseText)
+      if (!json) {
+        return { status: 'error', location: '' }
+      }
+
+      if (json.code === -412 || json.code === -799 || res.status === 412) {
+        apiQueue.triggerBackoff(15000)
+        return { status: 'error', location: '', message: `rate limited (${json.code})` }
+      }
+
+      if (json.code === -663 && idx === 0) {
+        continue
+      }
+
+      if (json.code === -101 || json.code === -663) {
+        return {
+          status: 'auth_invalid',
+          location: '',
+          message: json.message || String(json.code),
+        }
+      }
+
+      if (json.code !== 0) {
+        return { status: 'error', location: '', message: json.message || String(json.code) }
+      }
+
+      const loc = parseSpaceTagLocation(json)
+      const out: HomeIpResult = loc
+        ? { status: 'ok', location: loc }
+        : { status: 'empty', location: '' }
+      sharedCache.set(cacheKey, out, TTL_HOME_IP)
+      return out
+    }
+
+    return { status: 'auth_invalid', location: '' }
+  })
+}
+
+export async function fetchVideoPublishIp(idObj: {
+  bvid?: string
+  aid?: string | number
+}): Promise<string> {
+  const bvid = idObj?.bvid ? String(idObj.bvid).trim() : ''
+  const aid = idObj?.aid ? String(idObj.aid).trim() : ''
+  const idKey = bvid || (aid ? `av${aid}` : '')
+  if (!idKey) {
+    return ''
+  }
+
+  const cacheKey = `vid:${idKey}`
+  const cached = sharedCache.get<string>(cacheKey)
+  if (typeof cached === 'string') {
+    return cached
+  }
+
+  return apiQueue.run(cacheKey, async () => {
+    const again = sharedCache.get<string>(cacheKey)
+    if (typeof again === 'string') {
+      return again
+    }
+
+    const params: Record<string, string | number> = {
+      build: 9220300,
+      mobi_app: 'android',
+      platform: 'android',
+      ts: Math.floor(Date.now() / 1000),
+    }
+    if (bvid) {
+      params.bvid = bvid
+    } else {
+      params.aid = aid
+    }
+
+    const qs = appSign(params, APP_KEY_PINK, APP_SEC_PINK)
+    try {
+      const res = await gmRequest({
+        method: 'GET',
+        url: `https://app.bilibili.com/x/v2/view?${qs}`,
+        headers: { 'User-Agent': APP_UA },
+        anonymous: true,
+      })
+      const json = parseJsonSafe(res.responseText)
+      if (!json) {
+        return ''
+      }
+      if (json.code === -412 || json.code === -799 || res.status === 412) {
+        apiQueue.triggerBackoff(15000)
+        return ''
+      }
+      if (json.code !== 0) {
+        return ''
+      }
+      const loc = normalizeLocation(json.data?.pub_location)
+      sharedCache.set(cacheKey, loc, TTL_VIDEO_IP)
+      return loc
+    } catch {
+      return ''
+    }
+  })
+}
+
+export async function fetchOpusDetail(opusId: string): Promise<OpusDetailMeta | null> {
+  const idStr = String(opusId || '').trim()
+  if (!idStr) {
+    return null
+  }
+  const cacheKey = `opus:${idStr}`
+  const cached = sharedCache.get<OpusDetailMeta>(cacheKey)
+  if (cached && typeof cached === 'object') {
+    return cached
+  }
+
+  return apiQueue.run(cacheKey, async () => {
+    const again = sharedCache.get<OpusDetailMeta>(cacheKey)
+    if (again && typeof again === 'object') {
+      return again
+    }
+    try {
+      const res = await gmRequest({
+        method: 'GET',
+        url: `https://api.bilibili.com/x/polymer/web-dynamic/v1/detail?id=${encodeURIComponent(
+          idStr,
+        )}&features=itemOpusStyle`,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          Referer: `https://www.bilibili.com/opus/${idStr}`,
+        },
+        anonymous: true,
+      })
+      const json = parseJsonSafe(res.responseText)
+      const item = json?.data?.item
+      if (!item) {
+        return null
+      }
+      const auth = item.modules?.module_author
+      const major = item.modules?.module_dynamic?.major
+      const out: OpusDetailMeta = {
+        mid: auth?.mid ? String(auth.mid) : '',
+        pubLocationText: normalizeLocation(auth?.pub_location_text),
+        bvid: major?.archive?.bvid || null,
+      }
+      sharedCache.set(cacheKey, out, TTL_HOME_IP)
+      return out
+    } catch {
+      return null
+    }
+  })
+}
+
+export async function fetchDynamicSpacePublishIps(
+  hostMid: string | number,
+): Promise<Record<string, string>> {
+  const midStr = String(hostMid || '').trim()
+  const accessKey = (getBiliIpOptions().accessKey || '').trim()
+  if (!midStr || !accessKey) {
+    return {}
+  }
+
+  const batchKey = `dynspace:${midStr}`
+  const cachedBatch = sharedCache.get<Record<string, string>>(batchKey)
+  if (cachedBatch && typeof cachedBatch === 'object') {
+    return cachedBatch
+  }
+
+  return apiQueue.run(batchKey, async () => {
+    const again = sharedCache.get<Record<string, string>>(batchKey)
+    if (again && typeof again === 'object') {
+      return again
+    }
+
+    const qs = appSign(
+      {
+        access_key: accessKey,
+        host_uid: midStr,
+        local_time: 8,
+        build: 9220300,
+        mobi_app: 'android',
+        platform: 'android',
+        ts: Math.floor(Date.now() / 1000),
+      },
+      APP_KEY_PINK,
+      APP_SEC_PINK,
+    )
+
+    try {
+      const res = await gmRequest({
+        method: 'GET',
+        url: `https://api.bilibili.com/x/v2/dynamic/dyn/space?${qs}`,
+        headers: { 'User-Agent': APP_UA },
+        anonymous: true,
+      })
+      const json = parseJsonSafe(res.responseText)
+      if (!json || json.code !== 0) {
+        return {}
+      }
+      const out: Record<string, string> = {}
+      const list = json.data?.list
+      if (Array.isArray(list)) {
+        for (const item of list) {
+          const dynId = item?.extend?.dyn_id_str
+          if (!dynId) {
+            continue
+          }
+          const mods = Array.isArray(item.modules) ? item.modules : []
+          for (const mod of mods) {
+            const loc = normalizeLocation(mod?.module_author?.ptime_location_text)
+            if (loc) {
+              out[dynId] = loc
+              sharedCache.set(`dyn:${dynId}`, loc, TTL_DYN_IP)
+            }
+          }
+        }
+      }
+      sharedCache.set(batchKey, out, TTL_HOME_IP)
+      return out
+    } catch {
+      return {}
+    }
+  })
+}
+
+export async function fetchDynamicDetailGrpc(dynId: string): Promise<string> {
+  const idStr = String(dynId || '').trim()
+  if (!idStr) {
+    return ''
+  }
+  const cacheKey = `dyn:${idStr}`
+  const cached = sharedCache.get<string>(cacheKey)
+  if (typeof cached === 'string') {
+    return cached
+  }
+
+  const accessKey = (getBiliIpOptions().accessKey || '').trim()
+  if (!accessKey) {
+    return ''
+  }
+
+  return apiQueue.run(`grpc:${cacheKey}`, async () => {
+    const again = sharedCache.get<string>(cacheKey)
+    if (typeof again === 'string') {
+      return again
+    }
+
+    const buvid = 'XY1234567890ABCDEF1234567890ABCDEF123'
+    const metadataBin = new Uint8Array([
+      ...pbStr(1, accessKey),
+      ...pbStr(2, 'android'),
+      ...pbInt(4, 9220300),
+      ...pbStr(5, 'bili'),
+      ...pbStr(6, buvid),
+      ...pbStr(7, 'android'),
+    ])
+    const deviceBin = new Uint8Array([
+      ...pbInt(1, 1),
+      ...pbInt(2, 9220300),
+      ...pbStr(3, buvid),
+      ...pbStr(4, 'android'),
+      ...pbStr(5, 'android'),
+      ...pbStr(7, 'bili'),
+      ...pbStr(8, 'Google'),
+      ...pbStr(9, 'Pixel 7'),
+      ...pbStr(10, '14'),
+      ...pbStr(13, '9.22.0'),
+    ])
+    const fawkesBin = new Uint8Array([...pbStr(1, 'android'), ...pbStr(2, 'prod')])
+    const networkBin = pbInt(1, 2)
+    const localeBin = new Uint8Array([
+      ...pbBytes(1, new Uint8Array([...pbStr(1, 'zh'), ...pbStr(3, 'CN')])),
+      ...pbBytes(2, new Uint8Array([...pbStr(1, 'zh'), ...pbStr(3, 'CN')])),
+    ])
+
+    const reqPb = new Uint8Array([...pbStr(2, idStr), ...pbInt(6, 8)])
+    const body = grpcFrame(reqPb)
+
+    try {
+      const res = await gmRequest({
+        method: 'POST',
+        url: 'https://app.bilibili.com/bilibili.app.dynamic.v2.Dynamic/DynDetail',
+        headers: {
+          'Content-Type': 'application/grpc',
+          'Accept-Encoding': 'identity',
+          'User-Agent': APP_UA,
+          authorization: `identify_v1 ${accessKey}`,
+          'x-bili-metadata-bin': bytesToBase64(metadataBin),
+          'x-bili-device-bin': bytesToBase64(deviceBin),
+          'x-bili-fawkes-req-bin': bytesToBase64(fawkesBin),
+          'x-bili-network-bin': bytesToBase64(networkBin),
+          'x-bili-locale-bin': bytesToBase64(localeBin),
+          'x-bili-restriction-bin': '',
+          'x-bili-exps-bin': '',
+          'x-bili-aurora-eid': '',
+          'x-bili-mid': '0',
+          'x-bili-aurora-zone': '',
+          'x-bili-trace-id': '11111111111111111111111111111111:1111111111111111:0:0',
+          buvid,
+          'bili-http-engine': 'cronet',
+        },
+        data: body,
+        responseType: 'arraybuffer',
+        anonymous: true,
+      })
+
+      if (!res.response) {
+        return ''
+      }
+      const rawLoc = extractDynDetailLocationFromGrpc(res.response)
+      const loc = normalizeLocation(rawLoc)
+      sharedCache.set(cacheKey, loc, TTL_DYN_IP)
+      return loc
+    } catch {
+      return ''
+    }
+  })
+}
+
+export async function tvQrGenerate(): Promise<{ url: string; authCode: string }> {
+  const qs = appSign(
+    {
+      local_id: '0',
+      ts: Math.floor(Date.now() / 1000),
+    },
+    APP_KEY_LOGIN,
+    APP_SEC_LOGIN,
+  )
+  const res = await gmRequest({
+    method: 'POST',
+    url: 'https://passport.bilibili.com/x/passport-tv-login/qrcode/auth_code',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'User-Agent': APP_UA,
+    },
+    data: qs,
+    anonymous: true,
+  })
+  const json = parseJsonSafe(res.responseText)
+  if (!json || json.code !== 0 || !json.data?.auth_code) {
+    throw new Error(json?.message || `QR generate failed (${res.status})`)
+  }
+  return { url: json.data.url, authCode: json.data.auth_code }
+}
+
+export async function tvQrPoll(authCode: string): Promise<{
+  status: 'waiting' | 'scanned' | 'expired' | 'success' | 'error'
+  accessKey?: string
+  mid?: number
+  message?: string
+}> {
+  const qs = appSign(
+    {
+      auth_code: authCode,
+      local_id: '0',
+      ts: Math.floor(Date.now() / 1000),
+    },
+    APP_KEY_LOGIN,
+    APP_SEC_LOGIN,
+  )
+  const res = await gmRequest({
+    method: 'POST',
+    url: 'https://passport.bilibili.com/x/passport-tv-login/qrcode/poll',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'User-Agent': APP_UA,
+    },
+    data: qs,
+    anonymous: true,
+  })
+  const json = parseJsonSafe(res.responseText)
+  if (!json) {
+    return { status: 'error', message: 'Invalid response' }
+  }
+  if (json.code === 0 && json.data?.access_token) {
+    saveBiliIpOptions({ accessKey: json.data.access_token })
+    gmSetCache(APPKEY_CACHE_KEY, APP_KEY_LOGIN)
+    return {
+      status: 'success',
+      accessKey: json.data.access_token,
+      mid: json.data.mid,
+    }
+  }
+  if (json.code === 86039) {
+    return { status: 'waiting', message: json.message }
+  }
+  if (json.code === 86090) {
+    return { status: 'scanned', message: json.message }
+  }
+  if (json.code === 86038) {
+    return { status: 'expired', message: json.message }
+  }
+  return { status: 'error', message: json.message || String(json.code) }
+}
+
+export async function verifyAccessKey(
+  accessKey: string,
+): Promise<{ ok: boolean; location: string; message: string }> {
+  const key = (accessKey || '').trim()
+  if (!key) {
+    return { ok: false, location: '', message: 'access_key 为空' }
+  }
+  const qs = appSign(
+    {
+      access_key: key,
+      vmid: 946974,
+      build: 9220300,
+      mobi_app: 'android',
+      platform: 'android',
+      channel: 'bili',
+      c_locale: 'zh_CN',
+      s_locale: 'zh_CN',
+      local_time: 8,
+      ts: Math.floor(Date.now() / 1000),
+    },
+    APP_KEY_PINK,
+    APP_SEC_PINK,
+  )
+  const res = await gmRequest({
+    method: 'GET',
+    url: `https://app.bilibili.com/x/v2/space?${qs}`,
+    headers: { 'User-Agent': APP_UA },
+    anonymous: true,
+  })
+  const json = parseJsonSafe(res.responseText)
+  if (!json) {
+    return { ok: false, location: '', message: '响应解析失败' }
+  }
+  if (json.code !== 0) {
+    return { ok: false, location: '', message: `错误 ${json.code}: ${json.message || ''}` }
+  }
+  const loc = parseSpaceTagLocation(json)
+  return {
+    ok: true,
+    location: loc,
+    message: loc
+      ? `验证成功，示例主页 IP：${loc}`
+      : '接口返回成功，但未返回 space_tag 属地（请确认账号权限）',
+  }
+}
