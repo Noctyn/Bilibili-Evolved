@@ -27,6 +27,11 @@
 
 [❤ 捐助](doc/donate.md)
 
+> **本分支新增组件 — 全站评论区导出（`exportComment`）**
+> - 本仓库组件源码与产物：[registry/lib/components/video/export-comment](./registry/lib/components/video/export-comment) / [registry/dist/components/video/export-comment.js](./registry/dist/components/video/export-comment.js)
+> - **独立组件仓库**（支持单文件下载或直链导入 Bilibili-Evolved）：[Noctyn/bilibili-evolved-comment-exporter](https://github.com/Noctyn/bilibili-evolved-comment-exporter)（[直链地址](https://raw.githubusercontent.com/Noctyn/bilibili-evolved-comment-exporter/main/dist/export-comment.js)）
+> - **独立油猴脚本版**（无需安装 Bilibili-Evolved，零依赖单文件）：[Noctyn/bilibili-comment-exporter](https://github.com/Noctyn/bilibili-comment-exporter)（[Greasy Fork](https://greasyfork.org/zh-CN/scripts/582735)）
+
 # 安装
 需要浏览器装有 [Tampermonkey](https://tampermonkey.net/) 或 [Violentmonkey](https://violentmonkey.github.io/) 插件, 下方表格中挑一个链接安装.
 
