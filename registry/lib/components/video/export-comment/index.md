@@ -7,4 +7,4 @@
 
 支持楼中楼并发抓取、全局限速与随机抖动、一键中断并自动保存已抓部分数据, 且在组件设置中可按需开关页面与评论区内的快捷入口.
 
-相关仓库: [独立组件仓库 (bilibili-evolved-comment-exporter)](https://github.com/Noctyn/bilibili-evolved-comment-exporter) · [独立油猴脚本版 (bilibili-comment-exporter)](https://github.com/Noctyn/bilibili-comment-exporter) ([Greasy Fork](https://greasyfork.org/zh-CN/scripts/582735)).
+相关仓库: [独立油猴脚本版 (bilibili-comment-exporter)](https://github.com/Noctyn/bilibili-comment-exporter) ([Greasy Fork](https://greasyfork.org/zh-CN/scripts/582735)).
