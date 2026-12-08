@@ -44,8 +44,8 @@
 </details>
 
 > **本分支新增组件 — 全站 IP 属地显示（`biliIp`）**
-> - 本仓库组件源码与产物：[registry/lib/components/utils/bili-ip](./registry/lib/components/utils/bili-ip) / [registry/dist/components/utils/bili-ip.js](./registry/dist/components/utils/bili-ip.js)
-> - **独立油猴脚本版**（无需安装 Bilibili-Evolved，零依赖单文件）：[Noctyn/bili-ip](https://github.com/Noctyn/bili-ip)（[Greasy Fork](https://greasyfork.org/zh-CN/scripts/609741)）
+> - 本仓库组件源码与产物：[registry/lib/components/utils/bili-ip](./registry/lib/components/utils/bili-ip) / [registry/dist/components/utils/bili-ip.js](./registry/dist/components/utils/bili-ip.js)（[直链导入 Bilibili-Evolved](https://raw.githubusercontent.com/Noctyn/Bilibili-Evolved/master/registry/dist/components/utils/bili-ip.js)）
+> - **独立油猴脚本版**（无需安装 Bilibili-Evolved，零依赖单文件）：[Noctyn/bili-ip](https://github.com/Noctyn/bili-ip)（[Greasy Fork](https://greasyfork.org/zh-CN/scripts/609741) / [直链安装](https://raw.githubusercontent.com/Noctyn/bili-ip/main/bili-ip.user.js)）
 
 <details>
 <summary>📸 点击展开「全站 IP 属地显示」组件界面预览</summary>
@@ -63,8 +63,8 @@
 </details>
 
 > **本分支新增组件 — 评论区翻译（`commentTranslate`）**
-> - 本仓库组件源码与产物：[registry/lib/components/utils/comments/comment-translate](./registry/lib/components/utils/comments/comment-translate) / [registry/dist/components/utils/comments/comment-translate.js](./registry/dist/components/utils/comments/comment-translate.js)
-> - **独立油猴脚本版**（无需安装 Bilibili-Evolved，零依赖单文件）：[Noctyn/bili-trans](https://github.com/Noctyn/bili-trans)（[直链安装](https://raw.githubusercontent.com/Noctyn/bili-trans/main/bili-trans.user.js)）
+> - 本仓库组件源码与产物：[registry/lib/components/utils/comments/comment-translate](./registry/lib/components/utils/comments/comment-translate) / [registry/dist/components/utils/comments/comment-translate.js](./registry/dist/components/utils/comments/comment-translate.js)（[直链导入](https://raw.githubusercontent.com/Noctyn/Bilibili-Evolved/master/registry/dist/components/utils/comments/comment-translate.js)）
+> - **独立油猴脚本版**（无需安装 Bilibili-Evolved，零依赖单文件）：[Noctyn/bili-trans](https://github.com/Noctyn/bili-trans)（[一键安装](https://raw.githubusercontent.com/Noctyn/bili-trans/main/bili-trans.user.js) · [项目文档与反馈](https://github.com/Noctyn/bili-trans#readme)）
 
 <details>
 <summary>📸 点击展开「评论区翻译」组件效果预览</summary>
