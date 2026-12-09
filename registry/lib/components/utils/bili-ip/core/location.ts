@@ -6,8 +6,31 @@ export function normalizeLocation(raw: unknown): string {
   if (!s) {
     return ''
   }
-  s = s.replace(/^(?:IP\s*属地|属地|IP|发布于)\s*[：:\s]*/i, '').trim()
-  if (!s || s === 'null' || s === 'undefined') {
+
+  const markerRe = /(?:IP\s*属地|属地|发布于)\s*[：:\s]*/gi
+  let lastEnd = -1
+  let match = markerRe.exec(s)
+  while (match !== null) {
+    lastEnd = match.index + match[0].length
+    match = markerRe.exec(s)
+  }
+  if (lastEnd >= 0) {
+    s = s.slice(lastEnd).trim()
+  } else if (/^IP\s*[：:\s]/i.test(s)) {
+    s = s.replace(/^IP\s*[：:\s]*/i, '').trim()
+  }
+
+  s = s
+    .split(/[·•|｜]/)[0]
+    .replace(/\s+\d+(?:\.\d+)?[万亿]?浏览.*$/, '')
+    .trim()
+
+  if (
+    !s ||
+    /^(?:null|undefined)$/i.test(s) ||
+    /^\d+$/.test(s) ||
+    /(?:浏览|阅读|点赞|评论|转发|编辑于|分钟前|小时前|天前|昨天|刚刚|\d{4}[-年/.]\d{1,2})/.test(s)
+  ) {
     return ''
   }
   return s

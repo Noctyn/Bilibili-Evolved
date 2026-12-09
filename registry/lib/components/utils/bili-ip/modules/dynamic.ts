@@ -1,3 +1,4 @@
+/* eslint-disable no-underscore-dangle */
 import {
   fetchDynamicDetailGrpc,
   fetchDynamicSpacePublishIps,
@@ -7,12 +8,75 @@ import {
 import { getBiliIpOptions } from '../core/env'
 import { isHostHydrating } from '../core/hydration'
 import { passiveStore } from '../core/interceptor'
-import { extractBvid, extractMidFromUrl } from '../core/location'
+import { extractBvid, extractMidFromUrl, normalizeLocation } from '../core/location'
 import { createIpBadge, removeBadge, upsertBadge } from '../ui/badge'
 import type { SurfaceModule } from './space'
 
 const DYN_PUB_SLOT = 'dyn-pub-ip'
 const OPUS_PUB_SLOT = 'opus-pub-ip'
+
+function extractPageDetailDynId(): string {
+  if (location.hostname === 't.bilibili.com') {
+    const m = location.pathname.match(/^\/(\d+)/)
+    return m ? m[1] : ''
+  }
+  const opusMatch = location.pathname.match(/^\/opus\/(\d+)/)
+  return opusMatch ? opusMatch[1] : ''
+}
+
+function readVueDataCandidate(el: any): any {
+  try {
+    const nodes = [el, el?.wrappedJSObject]
+    for (const node of nodes) {
+      if (!node || typeof node !== 'object') {
+        continue
+      }
+      const v = node.__vue__
+      if (v) {
+        const data = v.data || v.item || v.$props?.data || v.$props?.item
+        if (data && typeof data === 'object') {
+          return data
+        }
+      }
+      const pc = node.__vueParentComponent
+      if (pc) {
+        const data = pc.props?.data || pc.props?.item || pc.ctx?.data
+        if (data && typeof data === 'object') {
+          return data
+        }
+      }
+    }
+  } catch {
+    // ignore cross-realm Vue access failures
+  }
+  return null
+}
+
+function extractVueDynMeta(itemEl: Element) {
+  const data = readVueDataCandidate(itemEl)
+  if (!data) {
+    return null
+  }
+  const auth = data.modules?.module_author
+  const major = data.modules?.module_dynamic?.major
+  let id = ''
+  if (data.id_str) {
+    id = String(data.id_str)
+  } else if (data.id) {
+    id = String(data.id)
+  }
+  return {
+    id,
+    type: data.type || '',
+    mid: auth?.mid ? String(auth.mid) : '',
+    pubLocationText: normalizeLocation(auth?.pub_location_text),
+    bvid:
+      major?.archive?.bvid ||
+      extractBvid(major?.archive?.jump_url) ||
+      extractBvid(major?.opus?.jump_url) ||
+      null,
+  }
+}
 
 function findDynMetadata(itemEl: Element) {
   const ownVideoLink = [...itemEl.querySelectorAll('a[href*="/video/BV"]')].find(
@@ -31,6 +95,18 @@ function findDynMetadata(itemEl: Element) {
       dynId = m[1]
     }
   }
+  const vueMeta = extractVueDynMeta(itemEl)
+  if (!dynId && vueMeta?.id) {
+    dynId = vueMeta.id
+  }
+  if (!dynId && !itemEl.closest('.bili-dyn-card-orig')) {
+    const isDetailContext =
+      location.hostname === 't.bilibili.com' ||
+      document.querySelectorAll('.bili-dyn-item').length === 1
+    if (isDetailContext) {
+      dynId = extractPageDetailDynId()
+    }
+  }
 
   let meta = dynId ? passiveStore.dynamics.get(dynId) || null : null
   if (!meta) {
@@ -38,7 +114,12 @@ function findDynMetadata(itemEl: Element) {
     const timeText = itemEl.querySelector('.bili-dyn-time')?.textContent?.trim() || ''
     for (const candidate of passiveStore.dynamics.values()) {
       if (candidate.name && candidate.name === nameText) {
-        if (!timeText || (candidate.pubTime && timeText.includes(candidate.pubTime))) {
+        if (
+          !timeText ||
+          !candidate.pubTime ||
+          timeText.includes(candidate.pubTime) ||
+          candidate.pubTime.includes(timeText)
+        ) {
           meta = candidate
           break
         }
@@ -52,17 +133,24 @@ function findDynMetadata(itemEl: Element) {
   const spacePathMid = location.hostname.startsWith('space.bilibili.com')
     ? (location.pathname.match(/^\/(\d+)/) || [])[1] || ''
     : ''
-  const mid = meta?.mid || extractMidFromUrl(avatarLink?.getAttribute('href') || '') || spacePathMid
+  const mid =
+    meta?.mid ||
+    vueMeta?.mid ||
+    extractMidFromUrl(avatarLink?.getAttribute('href') || '') ||
+    spacePathMid
 
   const isForward =
-    meta?.type === 'DYNAMIC_TYPE_FORWARD' || Boolean(itemEl.querySelector('.bili-dyn-card-orig'))
-  const bvid = isForward ? meta?.bvid || null : meta?.bvid || domBvid || null
+    (meta?.type || vueMeta?.type) === 'DYNAMIC_TYPE_FORWARD' ||
+    Boolean(itemEl.querySelector('.bili-dyn-card-orig'))
+  const bvid = isForward
+    ? meta?.bvid || vueMeta?.bvid || null
+    : meta?.bvid || vueMeta?.bvid || domBvid || null
 
   return {
     dynId: meta?.id || dynId,
     mid,
     bvid,
-    pubLocationText: meta?.pubLocationText || '',
+    pubLocationText: normalizeLocation(meta?.pubLocationText || vueMeta?.pubLocationText || ''),
   }
 }
 
@@ -85,22 +173,42 @@ export function initDynamicModule(): SurfaceModule {
 
     const timeEl = itemEl.querySelector('.bili-dyn-time')
     if (!timeEl) {
+      delete itemEl.dataset.biliIpSig
+      return
+    }
+    if (!dynId && !bvid && !pubLocationText) {
+      delete itemEl.dataset.biliIpSig
       return
     }
 
-    let pubLoc = pubLocationText
-    if (bvid) {
-      pubLoc = passiveStore.getVideoLocation(bvid) || (await fetchVideoPublishIp({ bvid }))
-    } else if (!pubLoc && settings.accessKey && dynId) {
-      if (mid) {
-        const map = await fetchDynamicSpacePublishIps(mid)
-        pubLoc = map[dynId] || ''
-      }
-      if (!pubLoc) {
-        pubLoc = await fetchDynamicDetailGrpc(dynId)
+    let pubLoc = normalizeLocation(pubLocationText)
+    let resolvedMid = mid
+    let resolvedBvid = bvid
+
+    if (!pubLoc && !resolvedBvid && dynId && !resolvedMid) {
+      const detail = await fetchOpusDetail(dynId)
+      if (detail) {
+        pubLoc = normalizeLocation(detail.pubLocationText)
+        resolvedMid = detail.mid || ''
+        resolvedBvid = detail.bvid || null
       }
     }
 
+    if (!pubLoc && resolvedBvid) {
+      pubLoc =
+        passiveStore.getVideoLocation(resolvedBvid) ||
+        (await fetchVideoPublishIp({ bvid: resolvedBvid }))
+    } else if (!pubLoc && settings.accessKey && dynId) {
+      if (resolvedMid) {
+        const map = await fetchDynamicSpacePublishIps(resolvedMid)
+        pubLoc = normalizeLocation(map[dynId] || '')
+      }
+      if (!pubLoc) {
+        pubLoc = normalizeLocation(await fetchDynamicDetailGrpc(dynId))
+      }
+    }
+
+    pubLoc = normalizeLocation(pubLoc)
     if (destroyed || !pubLoc || !timeEl.isConnected || isHostHydrating(timeEl)) {
       return
     }
@@ -249,9 +357,12 @@ export function initDynamicModule(): SurfaceModule {
         delete el.dataset.biliIpSig
         continue
       }
-      const sig = `${el.querySelector('.bili-dyn-title__text')?.textContent?.trim() || ''}|${
-        el.querySelector('.bili-dyn-time')?.textContent?.trim() || ''
-      }|${getBiliIpOptions().accessKey ? 1 : 0}`
+      const meta = findDynMetadata(el)
+      const sig = `${meta.dynId || ''}|${meta.bvid || ''}|${
+        el.querySelector('.bili-dyn-title__text')?.textContent?.trim() || ''
+      }|${el.querySelector('.bili-dyn-time')?.textContent?.trim() || ''}|${
+        getBiliIpOptions().accessKey ? 1 : 0
+      }`
       if (
         el.dataset.biliIpSig === sig &&
         el.querySelector(`[data-bili-ip-slot="${DYN_PUB_SLOT}"]`)

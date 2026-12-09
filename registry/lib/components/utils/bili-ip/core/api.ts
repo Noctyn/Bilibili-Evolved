@@ -301,6 +301,17 @@ export async function fetchVideoPublishIp(idObj: {
   })
 }
 
+function normalizeBatchMap(batch: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(batch)) {
+    const clean = normalizeLocation(v)
+    if (clean) {
+      out[k] = clean
+    }
+  }
+  return out
+}
+
 export async function fetchOpusDetail(opusId: string): Promise<OpusDetailMeta | null> {
   const idStr = String(opusId || '').trim()
   if (!idStr) {
@@ -309,13 +320,13 @@ export async function fetchOpusDetail(opusId: string): Promise<OpusDetailMeta | 
   const cacheKey = `opus:${idStr}`
   const cached = sharedCache.get<OpusDetailMeta>(cacheKey)
   if (cached && typeof cached === 'object') {
-    return cached
+    return { ...cached, pubLocationText: normalizeLocation(cached.pubLocationText) }
   }
 
   return apiQueue.run(cacheKey, async () => {
     const again = sharedCache.get<OpusDetailMeta>(cacheKey)
     if (again && typeof again === 'object') {
-      return again
+      return { ...again, pubLocationText: normalizeLocation(again.pubLocationText) }
     }
     try {
       const res = await gmRequest({
@@ -361,13 +372,13 @@ export async function fetchDynamicSpacePublishIps(
   const batchKey = `dynspace:${midStr}`
   const cachedBatch = sharedCache.get<Record<string, string>>(batchKey)
   if (cachedBatch && typeof cachedBatch === 'object') {
-    return cachedBatch
+    return normalizeBatchMap(cachedBatch)
   }
 
   return apiQueue.run(batchKey, async () => {
     const again = sharedCache.get<Record<string, string>>(batchKey)
     if (again && typeof again === 'object') {
-      return again
+      return normalizeBatchMap(again)
     }
 
     const qs = appSign(
@@ -429,7 +440,7 @@ export async function fetchDynamicDetailGrpc(dynId: string): Promise<string> {
   const cacheKey = `dyn:${idStr}`
   const cached = sharedCache.get<string>(cacheKey)
   if (typeof cached === 'string') {
-    return cached
+    return normalizeLocation(cached)
   }
 
   const accessKey = (getBiliIpOptions().accessKey || '').trim()
@@ -440,7 +451,7 @@ export async function fetchDynamicDetailGrpc(dynId: string): Promise<string> {
   return apiQueue.run(`grpc:${cacheKey}`, async () => {
     const again = sharedCache.get<string>(cacheKey)
     if (typeof again === 'string') {
-      return again
+      return normalizeLocation(again)
     }
 
     const buvid = getOrCreateBuvid()
@@ -507,7 +518,7 @@ export async function fetchDynamicDetailGrpc(dynId: string): Promise<string> {
       }
       const rawLoc = extractDynDetailLocationFromGrpc(res.response)
       const loc = normalizeLocation(rawLoc)
-      sharedCache.set(cacheKey, loc, TTL_DYN_IP)
+      sharedCache.set(cacheKey, loc, loc ? TTL_DYN_IP : 5 * 60 * 1000)
       return loc
     } catch {
       return ''
