@@ -36,6 +36,38 @@ export function normalizeLocation(raw: unknown): string {
   return s
 }
 
+export function extractViewText(raw: unknown): string {
+  if (typeof raw !== 'string') {
+    return ''
+  }
+  const m = raw.match(/(\d+(?:\.\d+)?)\s*([万亿])?\s*(?:浏览|阅读)/)
+  if (!m) {
+    return ''
+  }
+  return `${m[1]}${m[2] || ''}浏览`
+}
+
+export function formatViewCount(count: unknown): string {
+  if (typeof count !== 'number' || !Number.isFinite(count) || count <= 0) {
+    return ''
+  }
+  if (count >= 100000000) {
+    return `${(count / 100000000).toFixed(1).replace(/\.0$/, '')}亿浏览`
+  }
+  if (count >= 10000) {
+    return `${(count / 10000).toFixed(1).replace(/\.0$/, '')}万浏览`
+  }
+  return `${Math.floor(count)}浏览`
+}
+
+export function extractCvId(str: unknown): string | null {
+  if (typeof str !== 'string' || !str) {
+    return null
+  }
+  const m = str.match(/(?:read\/cv|\/cv)(\d+)/i)
+  return m ? m[1] : null
+}
+
 export function extractBvid(str: unknown): string | null {
   if (typeof str !== 'string' || !str) {
     return null

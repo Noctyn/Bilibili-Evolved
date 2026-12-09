@@ -1,6 +1,6 @@
 import { sharedCache, TTL_VIDEO_IP } from './cache'
 import { pageWindow } from './env'
-import { extractBvid, normalizeLocation } from './location'
+import { extractBvid, extractCvId, extractViewText, normalizeLocation } from './location'
 
 export interface DynamicMeta {
   id: string
@@ -10,7 +10,9 @@ export interface DynamicMeta {
   pubTime: string
   pubAction: string
   pubLocationText: string
+  viewsText: string
   bvid: string | null
+  cvId: string | null
 }
 
 function normCommentText(txt: unknown): string {
@@ -215,6 +217,11 @@ class PassiveStore {
         extractBvid(major?.opus?.jump_url) ||
         null
       const pubLoc = normalizeLocation(auth?.pub_location_text)
+      const viewsText = extractViewText(auth?.views_text || auth?.pub_location_text)
+      const cvId =
+        (major?.article?.id ? String(major.article.id) : null) ||
+        extractCvId(major?.article?.jump_url || major?.opus?.jump_url || '') ||
+        (item?.basic?.rid_type === 12 && item?.basic?.rid_str ? String(item.basic.rid_str) : null)
 
       if (id) {
         this.dynamics.set(id, {
@@ -225,7 +232,9 @@ class PassiveStore {
           pubTime: (auth?.pub_time || '').trim(),
           pubAction: (auth?.pub_action || '').trim(),
           pubLocationText: pubLoc,
+          viewsText,
           bvid,
+          cvId,
         })
         updated = true
       }

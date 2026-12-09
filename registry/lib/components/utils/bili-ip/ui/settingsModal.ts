@@ -599,6 +599,7 @@ export function openSettingsModal(opts: { onChanged?: () => void } = {}) {
     ['enableComments', '评论区'],
     ['enableDynamic', '动态与专栏'],
     ['showUidInCard', '悬浮名片显示 UID'],
+    ['showDynamicViews', '动态/专栏浏览量'],
   ]
 
   for (const [key, labelText] of toggles) {

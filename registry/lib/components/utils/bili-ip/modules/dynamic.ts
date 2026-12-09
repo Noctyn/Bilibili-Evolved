@@ -1,19 +1,44 @@
 /* eslint-disable no-underscore-dangle */
 import {
-  fetchDynamicDetailGrpc,
-  fetchDynamicSpacePublishIps,
+  fetchArticleViewCount,
+  fetchDynamicDetailMeta,
+  fetchDynamicSpaceMeta,
   fetchOpusDetail,
   fetchVideoPublishIp,
 } from '../core/api'
 import { getBiliIpOptions } from '../core/env'
 import { isHostHydrating } from '../core/hydration'
 import { passiveStore } from '../core/interceptor'
-import { extractBvid, extractMidFromUrl, normalizeLocation } from '../core/location'
-import { createIpBadge, removeBadge, upsertBadge } from '../ui/badge'
+import {
+  extractBvid,
+  extractCvId,
+  extractMidFromUrl,
+  extractViewText,
+  normalizeLocation,
+} from '../core/location'
+import { createIpBadge, createViewsBadge, removeBadge, upsertBadge } from '../ui/badge'
 import type { SurfaceModule } from './space'
 
 const DYN_PUB_SLOT = 'dyn-pub-ip'
+const DYN_VIEWS_SLOT = 'dyn-views'
 const OPUS_PUB_SLOT = 'opus-pub-ip'
+const OPUS_VIEWS_SLOT = 'opus-views'
+
+function hasNativeViewText(anchorEl: Element | null | undefined): boolean {
+  const container = anchorEl?.parentElement
+  if (!container) {
+    return false
+  }
+  for (const child of container.children) {
+    if (child.hasAttribute('data-bili-ip-slot')) {
+      continue
+    }
+    if (/\d+(?:\.\d+)?\s*[万亿]?\s*(?:浏览|阅读)/.test(child.textContent || '')) {
+      return true
+    }
+  }
+  return false
+}
 
 function extractPageDetailDynId(): string {
   if (location.hostname === 't.bilibili.com') {
@@ -70,11 +95,16 @@ function extractVueDynMeta(itemEl: Element) {
     type: data.type || '',
     mid: auth?.mid ? String(auth.mid) : '',
     pubLocationText: normalizeLocation(auth?.pub_location_text),
+    viewsText: extractViewText(auth?.views_text || auth?.pub_location_text),
     bvid:
       major?.archive?.bvid ||
       extractBvid(major?.archive?.jump_url) ||
       extractBvid(major?.opus?.jump_url) ||
       null,
+    cvId:
+      (major?.article?.id ? String(major.article.id) : null) ||
+      extractCvId(major?.article?.jump_url || major?.opus?.jump_url || '') ||
+      (data?.basic?.rid_type === 12 && data?.basic?.rid_str ? String(data.basic.rid_str) : null),
   }
 }
 
@@ -146,11 +176,18 @@ function findDynMetadata(itemEl: Element) {
     ? meta?.bvid || vueMeta?.bvid || null
     : meta?.bvid || vueMeta?.bvid || domBvid || null
 
+  const ownArticleLink = [...itemEl.querySelectorAll('a[href*="/read/cv"]')].find(
+    a => !a.closest('.bili-dyn-card-orig'),
+  )
+  const domCvId = extractCvId(ownArticleLink?.getAttribute('href') || '')
+
   return {
     dynId: meta?.id || dynId,
     mid,
     bvid,
+    cvId: meta?.cvId || vueMeta?.cvId || (isForward ? null : domCvId),
     pubLocationText: normalizeLocation(meta?.pubLocationText || vueMeta?.pubLocationText || ''),
+    viewsText: extractViewText(meta?.viewsText || vueMeta?.viewsText || ''),
   }
 }
 
@@ -162,71 +199,145 @@ export function initDynamicModule(): SurfaceModule {
       return
     }
     const settings = getBiliIpOptions()
-    if (!settings.enableDynamic) {
+    const showIp = Boolean(settings.enableDynamic)
+    const showViews = Boolean(settings.showDynamicViews)
+    if (!showIp) {
       removeBadge(itemEl, DYN_PUB_SLOT)
+    }
+    if (!showViews) {
+      removeBadge(itemEl, DYN_VIEWS_SLOT)
+    }
+    if (!showIp && !showViews) {
+      delete itemEl.dataset.biliIpSig
       return
     }
     if (!itemEl.isConnected || isHostHydrating(itemEl)) {
       return
     }
-    const { dynId, mid, bvid, pubLocationText } = findDynMetadata(itemEl)
+    const {
+      dynId,
+      mid,
+      bvid,
+      cvId,
+      pubLocationText,
+      viewsText: initViews,
+    } = findDynMetadata(itemEl)
 
     const timeEl = itemEl.querySelector('.bili-dyn-time')
     if (!timeEl) {
       delete itemEl.dataset.biliIpSig
       return
     }
-    if (!dynId && !bvid && !pubLocationText) {
+    if (!dynId && !bvid && !cvId && !pubLocationText && !initViews) {
       delete itemEl.dataset.biliIpSig
       return
     }
 
     let pubLoc = normalizeLocation(pubLocationText)
+    let viewsText = extractViewText(initViews)
+    let exactCount: number | undefined
     let resolvedMid = mid
     let resolvedBvid = bvid
+    let resolvedCvId = cvId
 
-    if (!pubLoc && !resolvedBvid && dynId && !resolvedMid) {
+    if (
+      (!pubLoc || (showViews && !viewsText && !resolvedCvId)) &&
+      !resolvedBvid &&
+      dynId &&
+      !resolvedMid
+    ) {
       const detail = await fetchOpusDetail(dynId)
       if (detail) {
-        pubLoc = normalizeLocation(detail.pubLocationText)
+        if (!pubLoc) {
+          pubLoc = normalizeLocation(detail.pubLocationText)
+        }
+        if (!viewsText) {
+          viewsText = extractViewText(detail.viewsText)
+        }
         resolvedMid = detail.mid || ''
         resolvedBvid = detail.bvid || null
+        if (!resolvedCvId) {
+          resolvedCvId = detail.cvId || null
+        }
       }
     }
 
-    if (!pubLoc && resolvedBvid) {
+    if (showIp && !pubLoc && resolvedBvid) {
       pubLoc =
         passiveStore.getVideoLocation(resolvedBvid) ||
         (await fetchVideoPublishIp({ bvid: resolvedBvid }))
-    } else if (!pubLoc && settings.accessKey && dynId) {
-      if (resolvedMid) {
-        const map = await fetchDynamicSpacePublishIps(resolvedMid)
-        pubLoc = normalizeLocation(map[dynId] || '')
+    } else if ((showIp || showViews) && settings.accessKey && dynId && !resolvedBvid) {
+      if ((!pubLoc || (showViews && !viewsText)) && resolvedMid) {
+        const metaMap = await fetchDynamicSpaceMeta(resolvedMid)
+        const spaceMeta = metaMap[dynId]
+        if (spaceMeta) {
+          if (!pubLoc) {
+            pubLoc = normalizeLocation(spaceMeta.location)
+          }
+          if (!viewsText) {
+            viewsText = extractViewText(spaceMeta.viewsText)
+          }
+        }
       }
-      if (!pubLoc) {
-        pubLoc = normalizeLocation(await fetchDynamicDetailGrpc(dynId))
+      if (!pubLoc || (showViews && !viewsText)) {
+        const grpcMeta = await fetchDynamicDetailMeta(dynId)
+        if (!pubLoc) {
+          pubLoc = normalizeLocation(grpcMeta.location)
+        }
+        if (!viewsText) {
+          viewsText = extractViewText(grpcMeta.viewsText)
+        }
+      }
+    }
+
+    if (showViews && !viewsText && resolvedCvId) {
+      const articleMeta = await fetchArticleViewCount(resolvedCvId)
+      if (articleMeta) {
+        viewsText = articleMeta.viewsText
+        exactCount = articleMeta.view
       }
     }
 
     pubLoc = normalizeLocation(pubLoc)
-    if (destroyed || !pubLoc || !timeEl.isConnected || isHostHydrating(timeEl)) {
+    viewsText = extractViewText(viewsText)
+    if (destroyed || !itemEl.isConnected || !timeEl.isConnected || isHostHydrating(timeEl)) {
       return
     }
-    if (!getBiliIpOptions().enableDynamic) {
+
+    const latest = getBiliIpOptions()
+    if (latest.enableDynamic && pubLoc) {
+      const existingViews = timeEl.parentElement?.querySelector(
+        `[data-bili-ip-slot="${DYN_VIEWS_SLOT}"]`,
+      )
+      upsertBadge(
+        timeEl,
+        DYN_PUB_SLOT,
+        createIpBadge({
+          kind: 'publish',
+          location: pubLoc,
+          surface: 'inline',
+          tooltip: `IP属地：${pubLoc}`,
+        }),
+        { mode: 'after', refEl: existingViews || timeEl },
+      )
+    } else if (!latest.enableDynamic) {
       removeBadge(itemEl, DYN_PUB_SLOT)
-      return
     }
-    upsertBadge(
-      timeEl,
-      DYN_PUB_SLOT,
-      createIpBadge({
-        kind: 'publish',
-        location: pubLoc,
-        surface: 'inline',
-        tooltip: `IP属地：${pubLoc}`,
-      }),
-      { mode: 'after' },
-    )
+
+    if (latest.showDynamicViews && viewsText && !hasNativeViewText(timeEl)) {
+      upsertBadge(
+        timeEl,
+        DYN_VIEWS_SLOT,
+        createViewsBadge({
+          viewsText,
+          exactCount,
+          surface: 'inline',
+        }),
+        { mode: 'after' },
+      )
+    } else if (!latest.showDynamicViews) {
+      removeBadge(itemEl, DYN_VIEWS_SLOT)
+    }
   }
 
   const itemObserver =
@@ -259,14 +370,21 @@ export function initDynamicModule(): SurfaceModule {
     }
     const opusId = m[1]
     const settings = getBiliIpOptions()
+    const showIp = Boolean(settings.enableDynamic)
+    const showViews = Boolean(settings.showDynamicViews)
 
     const authEl = document.querySelector('.opus-module-author') as HTMLElement | null
     if (!authEl || isHostHydrating(authEl)) {
       return
     }
 
-    if (!settings.enableDynamic) {
+    if (!showIp) {
       removeBadge(authEl, OPUS_PUB_SLOT)
+    }
+    if (!showViews) {
+      removeBadge(authEl, OPUS_VIEWS_SLOT)
+    }
+    if (!showIp && !showViews) {
       delete authEl.dataset.biliIpPubKey
       return
     }
@@ -276,10 +394,13 @@ export function initDynamicModule(): SurfaceModule {
       return
     }
 
-    const reqKey = `${opusId}|${settings.accessKey ? 1 : 0}`
+    const reqKey = `${opusId}|${settings.accessKey ? 1 : 0}|${showIp ? 1 : 0}|${showViews ? 1 : 0}`
     if (
       authEl.dataset.biliIpPubKey === reqKey &&
-      authEl.querySelector(`[data-bili-ip-slot="${OPUS_PUB_SLOT}"]`)
+      (!showIp || authEl.querySelector(`[data-bili-ip-slot="${OPUS_PUB_SLOT}"]`)) &&
+      (!showViews ||
+        hasNativeViewText(pubTextEl) ||
+        authEl.querySelector(`[data-bili-ip-slot="${OPUS_VIEWS_SLOT}"]`))
     ) {
       return
     }
@@ -297,20 +418,52 @@ export function initDynamicModule(): SurfaceModule {
           pubTime: '',
           pubAction: '',
           pubLocationText: detail.pubLocationText,
+          viewsText: detail.viewsText,
           bvid: detail.bvid,
+          cvId: detail.cvId,
         }
       }
     }
 
-    let pubLoc = meta?.pubLocationText || ''
-    if (!pubLoc && meta?.bvid) {
+    let pubLoc = normalizeLocation(meta?.pubLocationText)
+    let viewsText = extractViewText(meta?.viewsText)
+    let exactCount: number | undefined
+    const cvId =
+      meta?.cvId ||
+      extractCvId(
+        document.querySelector('a[href*="/read/cv"]')?.getAttribute('href') ||
+          document.referrer ||
+          '',
+      )
+
+    if (showIp && !pubLoc && meta?.bvid) {
       pubLoc =
         passiveStore.getVideoLocation(meta.bvid) || (await fetchVideoPublishIp({ bvid: meta.bvid }))
     }
-    if (!pubLoc && settings.accessKey) {
-      pubLoc = await fetchDynamicDetailGrpc(opusId)
+    if (
+      (showIp || showViews) &&
+      settings.accessKey &&
+      (!pubLoc || (showViews && !viewsText && !meta?.bvid))
+    ) {
+      const grpcMeta = await fetchDynamicDetailMeta(opusId)
+      if (!pubLoc) {
+        pubLoc = normalizeLocation(grpcMeta.location)
+      }
+      if (!viewsText) {
+        viewsText = extractViewText(grpcMeta.viewsText)
+      }
     }
-    if (destroyed || !pubLoc) {
+    if (showViews && !viewsText && cvId) {
+      const articleMeta = await fetchArticleViewCount(cvId)
+      if (articleMeta) {
+        viewsText = articleMeta.viewsText
+        exactCount = articleMeta.view
+      }
+    }
+
+    pubLoc = normalizeLocation(pubLoc)
+    viewsText = extractViewText(viewsText)
+    if (destroyed || (!pubLoc && !viewsText)) {
       return
     }
 
@@ -320,22 +473,43 @@ export function initDynamicModule(): SurfaceModule {
       delete authEl.dataset.biliIpPubKey
       return
     }
-    if (!getBiliIpOptions().enableDynamic) {
+
+    const latest = getBiliIpOptions()
+    let ok = true
+    if (latest.enableDynamic && pubLoc) {
+      const existingViews = curPubText.parentElement?.querySelector(
+        `[data-bili-ip-slot="${OPUS_VIEWS_SLOT}"]`,
+      )
+      ok = upsertBadge(
+        curPubText,
+        OPUS_PUB_SLOT,
+        createIpBadge({
+          kind: 'publish',
+          location: pubLoc,
+          surface: 'inline',
+          tooltip: `IP属地：${pubLoc}`,
+        }),
+        { mode: 'after', refEl: existingViews || curPubText },
+      )
+    } else if (!latest.enableDynamic) {
       removeBadge(curAuth, OPUS_PUB_SLOT)
-      return
     }
 
-    const ok = upsertBadge(
-      curPubText,
-      OPUS_PUB_SLOT,
-      createIpBadge({
-        kind: 'publish',
-        location: pubLoc,
-        surface: 'inline',
-        tooltip: `IP属地：${pubLoc}`,
-      }),
-      { mode: 'after' },
-    )
+    if (latest.showDynamicViews && viewsText && !hasNativeViewText(curPubText)) {
+      const viewsOk = upsertBadge(
+        curPubText,
+        OPUS_VIEWS_SLOT,
+        createViewsBadge({
+          viewsText,
+          exactCount,
+          surface: 'inline',
+        }),
+        { mode: 'after' },
+      )
+      ok = ok && viewsOk
+    } else if (!latest.showDynamicViews) {
+      removeBadge(curAuth, OPUS_VIEWS_SLOT)
+    }
     if (!ok) {
       delete authEl.dataset.biliIpPubKey
     }
@@ -345,27 +519,35 @@ export function initDynamicModule(): SurfaceModule {
     if (destroyed) {
       return
     }
-    const enabled = getBiliIpOptions().enableDynamic
+    const settings = getBiliIpOptions()
+    const showIp = Boolean(settings.enableDynamic)
+    const showViews = Boolean(settings.showDynamicViews)
     const items = document.querySelectorAll('.bili-dyn-item')
     for (const item of items) {
       const el = item as HTMLElement
       if (!el.isConnected || isHostHydrating(el)) {
         continue
       }
-      if (!enabled) {
+      if (!showIp) {
         removeBadge(el, DYN_PUB_SLOT)
+      }
+      if (!showViews) {
+        removeBadge(el, DYN_VIEWS_SLOT)
+      }
+      if (!showIp && !showViews) {
         delete el.dataset.biliIpSig
         continue
       }
       const meta = findDynMetadata(el)
-      const sig = `${meta.dynId || ''}|${meta.bvid || ''}|${
+      const sig = `${meta.dynId || ''}|${meta.bvid || ''}|${meta.cvId || ''}|${
         el.querySelector('.bili-dyn-title__text')?.textContent?.trim() || ''
       }|${el.querySelector('.bili-dyn-time')?.textContent?.trim() || ''}|${
-        getBiliIpOptions().accessKey ? 1 : 0
-      }`
+        settings.accessKey ? 1 : 0
+      }|${showIp ? 1 : 0}|${showViews ? 1 : 0}`
       if (
         el.dataset.biliIpSig === sig &&
-        el.querySelector(`[data-bili-ip-slot="${DYN_PUB_SLOT}"]`)
+        (!showIp || el.querySelector(`[data-bili-ip-slot="${DYN_PUB_SLOT}"]`)) &&
+        (!showViews || el.querySelector(`[data-bili-ip-slot="${DYN_VIEWS_SLOT}"]`))
       ) {
         continue
       }

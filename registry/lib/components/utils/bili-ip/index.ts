@@ -11,6 +11,7 @@ const OPTION_KEYS = [
   'enableVideo',
   'enableDynamic',
   'showUidInCard',
+  'showDynamicViews',
 ] as const
 
 const optionListeners = new Map<string, () => void>()

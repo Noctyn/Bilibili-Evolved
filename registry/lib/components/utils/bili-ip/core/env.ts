@@ -9,6 +9,7 @@ export const DEFAULT_OPTIONS: Options = {
   enableVideo: true,
   enableDynamic: true,
   showUidInCard: true,
+  showDynamicViews: true,
 }
 
 function resolvePageWindow(): any {
