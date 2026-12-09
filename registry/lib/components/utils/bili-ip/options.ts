@@ -29,10 +29,6 @@ export const options = defineOptionsMetadata({
     defaultValue: true,
     displayName: '在用户悬浮名片中显示 UID（点击复制）',
   },
-  showDynamicViews: {
-    defaultValue: true,
-    displayName: '显示动态/专栏浏览量',
-  },
 })
 
 export type Options = OptionsOfMetadata<typeof options>

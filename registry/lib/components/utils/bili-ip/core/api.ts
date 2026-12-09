@@ -1,6 +1,6 @@
 import { apiQueue, sharedCache, TTL_DYN_IP, TTL_HOME_IP, TTL_VIDEO_IP } from './cache'
 import { getBiliIpOptions, gmGetCache, gmRequest, gmSetCache, saveBiliIpOptions } from './env'
-import { extractCvId, extractViewText, formatViewCount, normalizeLocation } from './location'
+import { normalizeLocation } from './location'
 import { appSign, md5 } from './md5'
 import {
   bytesToBase64,
@@ -85,19 +85,7 @@ export interface HomeIpResult {
 export interface OpusDetailMeta {
   mid: string
   pubLocationText: string
-  viewsText: string
   bvid: string | null
-  cvId: string | null
-}
-
-export interface DynamicPublishMeta {
-  location: string
-  viewsText: string
-}
-
-export interface ArticleViewMeta {
-  view: number
-  viewsText: string
 }
 
 function parseJsonSafe(text: string): any {
@@ -313,6 +301,17 @@ export async function fetchVideoPublishIp(idObj: {
   })
 }
 
+function normalizeBatchMap(batch: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(batch)) {
+    const clean = normalizeLocation(v)
+    if (clean) {
+      out[k] = clean
+    }
+  }
+  return out
+}
+
 export async function fetchOpusDetail(opusId: string): Promise<OpusDetailMeta | null> {
   const idStr = String(opusId || '').trim()
   if (!idStr) {
@@ -321,23 +320,13 @@ export async function fetchOpusDetail(opusId: string): Promise<OpusDetailMeta | 
   const cacheKey = `opus:${idStr}`
   const cached = sharedCache.get<OpusDetailMeta>(cacheKey)
   if (cached && typeof cached === 'object') {
-    return {
-      ...cached,
-      pubLocationText: normalizeLocation(cached.pubLocationText),
-      viewsText: extractViewText(cached.viewsText),
-      cvId: cached.cvId || null,
-    }
+    return { ...cached, pubLocationText: normalizeLocation(cached.pubLocationText) }
   }
 
   return apiQueue.run(cacheKey, async () => {
     const again = sharedCache.get<OpusDetailMeta>(cacheKey)
     if (again && typeof again === 'object') {
-      return {
-        ...again,
-        pubLocationText: normalizeLocation(again.pubLocationText),
-        viewsText: extractViewText(again.viewsText),
-        cvId: again.cvId || null,
-      }
+      return { ...again, pubLocationText: normalizeLocation(again.pubLocationText) }
     }
     try {
       const res = await gmRequest({
@@ -361,14 +350,7 @@ export async function fetchOpusDetail(opusId: string): Promise<OpusDetailMeta | 
       const out: OpusDetailMeta = {
         mid: auth?.mid ? String(auth.mid) : '',
         pubLocationText: normalizeLocation(auth?.pub_location_text),
-        viewsText: extractViewText(auth?.views_text || auth?.pub_location_text),
         bvid: major?.archive?.bvid || null,
-        cvId:
-          (major?.article?.id ? String(major.article.id) : null) ||
-          extractCvId(major?.article?.jump_url || major?.opus?.jump_url || '') ||
-          (item?.basic?.rid_type === 12 && item?.basic?.rid_str
-            ? String(item.basic.rid_str)
-            : null),
       }
       sharedCache.set(cacheKey, out, TTL_HOME_IP)
       return out
@@ -378,71 +360,25 @@ export async function fetchOpusDetail(opusId: string): Promise<OpusDetailMeta | 
   })
 }
 
-export async function fetchArticleViewCount(
-  cvId: string | number,
-): Promise<ArticleViewMeta | null> {
-  const idStr = String(cvId || '').trim()
-  if (!idStr || !/^\d+$/.test(idStr)) {
-    return null
-  }
-  const cacheKey = `article:${idStr}`
-  const cached = sharedCache.get<ArticleViewMeta>(cacheKey)
-  if (cached && typeof cached === 'object') {
-    return cached
-  }
-
-  return apiQueue.run(cacheKey, async () => {
-    const again = sharedCache.get<ArticleViewMeta>(cacheKey)
-    if (again && typeof again === 'object') {
-      return again
-    }
-    try {
-      const res = await gmRequest({
-        method: 'GET',
-        url: `https://api.bilibili.com/x/article/viewinfo?id=${encodeURIComponent(idStr)}`,
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-          Referer: `https://www.bilibili.com/read/cv${idStr}`,
-        },
-        anonymous: true,
-      })
-      const json = parseJsonSafe(res.responseText)
-      if (!json || json.code !== 0) {
-        return null
-      }
-      const view = Number(json.data?.stats?.view)
-      const viewsText = formatViewCount(view)
-      if (!viewsText) {
-        return null
-      }
-      const out: ArticleViewMeta = { view, viewsText }
-      sharedCache.set(cacheKey, out, 10 * 60 * 1000)
-      return out
-    } catch {
-      return null
-    }
-  })
-}
-
-export async function fetchDynamicSpaceMeta(
+export async function fetchDynamicSpacePublishIps(
   hostMid: string | number,
-): Promise<Record<string, DynamicPublishMeta>> {
+): Promise<Record<string, string>> {
   const midStr = String(hostMid || '').trim()
   const accessKey = (getBiliIpOptions().accessKey || '').trim()
   if (!midStr || !accessKey) {
     return {}
   }
 
-  const batchKey = `dynspacemeta:${midStr}`
-  const cachedBatch = sharedCache.get<Record<string, DynamicPublishMeta>>(batchKey)
+  const batchKey = `dynspace:${midStr}`
+  const cachedBatch = sharedCache.get<Record<string, string>>(batchKey)
   if (cachedBatch && typeof cachedBatch === 'object') {
-    return cachedBatch
+    return normalizeBatchMap(cachedBatch)
   }
 
   return apiQueue.run(batchKey, async () => {
-    const again = sharedCache.get<Record<string, DynamicPublishMeta>>(batchKey)
+    const again = sharedCache.get<Record<string, string>>(batchKey)
     if (again && typeof again === 'object') {
-      return again
+      return normalizeBatchMap(again)
     }
 
     const qs = appSign(
@@ -470,7 +406,7 @@ export async function fetchDynamicSpaceMeta(
       if (!json || json.code !== 0) {
         return {}
       }
-      const out: Record<string, DynamicPublishMeta> = {}
+      const out: Record<string, string> = {}
       const list = json.data?.list
       if (Array.isArray(list)) {
         for (const item of list) {
@@ -480,15 +416,10 @@ export async function fetchDynamicSpaceMeta(
           }
           const mods = Array.isArray(item.modules) ? item.modules : []
           for (const mod of mods) {
-            const rawText = mod?.module_author?.ptime_location_text
-            const location = normalizeLocation(rawText)
-            const viewsText = extractViewText(rawText)
-            if (location || viewsText) {
-              out[dynId] = { location, viewsText }
-              sharedCache.set(`dynmeta:${dynId}`, { location, viewsText }, TTL_DYN_IP)
-              if (location) {
-                sharedCache.set(`dyn:${dynId}`, location, TTL_DYN_IP)
-              }
+            const loc = normalizeLocation(mod?.module_author?.ptime_location_text)
+            if (loc) {
+              out[dynId] = loc
+              sharedCache.set(`dyn:${dynId}`, loc, TTL_DYN_IP)
             }
           }
         }
@@ -501,45 +432,26 @@ export async function fetchDynamicSpaceMeta(
   })
 }
 
-export async function fetchDynamicSpacePublishIps(
-  hostMid: string | number,
-): Promise<Record<string, string>> {
-  const metaMap = await fetchDynamicSpaceMeta(hostMid)
-  const out: Record<string, string> = {}
-  for (const [k, entry] of Object.entries(metaMap)) {
-    if (entry?.location) {
-      out[k] = entry.location
-    }
-  }
-  return out
-}
-
-export async function fetchDynamicDetailMeta(dynId: string): Promise<DynamicPublishMeta> {
+export async function fetchDynamicDetailGrpc(dynId: string): Promise<string> {
   const idStr = String(dynId || '').trim()
   if (!idStr) {
-    return { location: '', viewsText: '' }
+    return ''
   }
-  const cacheKey = `dynmeta:${idStr}`
-  const cached = sharedCache.get<DynamicPublishMeta>(cacheKey)
-  if (cached && typeof cached === 'object') {
-    return {
-      location: normalizeLocation(cached.location),
-      viewsText: extractViewText(cached.viewsText),
-    }
+  const cacheKey = `dyn:${idStr}`
+  const cached = sharedCache.get<string>(cacheKey)
+  if (typeof cached === 'string') {
+    return normalizeLocation(cached)
   }
 
   const accessKey = (getBiliIpOptions().accessKey || '').trim()
   if (!accessKey) {
-    return { location: '', viewsText: '' }
+    return ''
   }
 
   return apiQueue.run(`grpc:${cacheKey}`, async () => {
-    const again = sharedCache.get<DynamicPublishMeta>(cacheKey)
-    if (again && typeof again === 'object') {
-      return {
-        location: normalizeLocation(again.location),
-        viewsText: extractViewText(again.viewsText),
-      }
+    const again = sharedCache.get<string>(cacheKey)
+    if (typeof again === 'string') {
+      return normalizeLocation(again)
     }
 
     const buvid = getOrCreateBuvid()
@@ -602,26 +514,16 @@ export async function fetchDynamicDetailMeta(dynId: string): Promise<DynamicPubl
       })
 
       if (!res.response) {
-        return { location: '', viewsText: '' }
+        return ''
       }
       const rawLoc = extractDynDetailLocationFromGrpc(res.response)
-      const location = normalizeLocation(rawLoc)
-      const viewsText = extractViewText(rawLoc)
-      const out: DynamicPublishMeta = { location, viewsText }
-      sharedCache.set(cacheKey, out, location || viewsText ? TTL_DYN_IP : 5 * 60 * 1000)
-      if (location) {
-        sharedCache.set(`dyn:${idStr}`, location, TTL_DYN_IP)
-      }
-      return out
+      const loc = normalizeLocation(rawLoc)
+      sharedCache.set(cacheKey, loc, loc ? TTL_DYN_IP : 5 * 60 * 1000)
+      return loc
     } catch {
-      return { location: '', viewsText: '' }
+      return ''
     }
   })
-}
-
-export async function fetchDynamicDetailGrpc(dynId: string): Promise<string> {
-  const res = await fetchDynamicDetailMeta(dynId)
-  return res.location
 }
 
 export async function tvQrGenerate(): Promise<{ url: string; authCode: string }> {

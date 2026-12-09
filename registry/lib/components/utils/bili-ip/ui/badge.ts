@@ -262,30 +262,6 @@ export function createIpBadge({
   return el
 }
 
-export function createViewsBadge({
-  viewsText,
-  exactCount,
-  surface = 'inline',
-}: {
-  viewsText: string
-  exactCount?: number
-  surface?: string
-}): HTMLSpanElement {
-  const el = document.createElement('span')
-  const classes = ['bili-ip-badge', 'bili-ip-badge--views']
-  if (surface && surface !== 'inline') {
-    classes.push(`bili-ip-badge--${surface}`)
-  }
-  el.className = classes.join(' ')
-  el.setAttribute('data-bili-ip-kind', 'views')
-  el.textContent = viewsText
-  el.title =
-    typeof exactCount === 'number' && exactCount > 0
-      ? `浏览量：${exactCount.toLocaleString()}`
-      : `浏览量：${viewsText}`
-  return el
-}
-
 export interface UpsertBadgeOptions {
   mode?: 'append' | 'after' | 'before'
   refEl?: Element | null
