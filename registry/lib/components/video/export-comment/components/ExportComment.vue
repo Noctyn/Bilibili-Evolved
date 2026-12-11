@@ -105,7 +105,10 @@
         </div>
 
         <div class="form-group">
-          <label>排序方式</label>
+          <div class="label-row">
+            <label>排序方式</label>
+            <span class="hint">全量抓取建议选时间优先</span>
+          </div>
           <div class="segmented-control">
             <label v-for="opt in videoOrderOptions" :key="opt.value" class="segmented-item">
               <input v-model="videoOrder" type="radio" name="video-order" :value="opt.value" />
