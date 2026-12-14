@@ -301,10 +301,22 @@ function isPageDark(): boolean {
   }
   const html = document.documentElement
   const { body } = document
-  if (html && (html.classList.contains('dark') || html.classList.contains('bili_dark'))) {
+  if (
+    html &&
+    (html.classList.contains('dark') ||
+      html.classList.contains('bili_dark') ||
+      html.classList.contains('bili-dark') ||
+      html.getAttribute('data-dark') === 'true')
+  ) {
     return true
   }
-  if (body && (body.classList.contains('dark') || body.classList.contains('bili_dark'))) {
+  if (
+    body &&
+    (body.classList.contains('dark') ||
+      body.classList.contains('integrated-dark') ||
+      body.classList.contains('bili_dark') ||
+      body.classList.contains('bili-dark'))
+  ) {
     return true
   }
   const win = hostGlobal()
@@ -567,7 +579,7 @@ class PageEntryManager {
     })
     this.themeObserver.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['class'],
+      attributeFilter: ['class', 'data-dark'],
     })
     if (document.body) {
       this.themeObserver.observe(document.body, {
