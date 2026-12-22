@@ -9,13 +9,47 @@ const getHostWindow = (): any => (typeof unsafeWindow !== 'undefined' ? unsafeWi
 // ==========================================
 // 评论区目标解析与页面上下文识别
 // ==========================================
+export const SUPPORTED_LOCALES = [
+  'zh-Hans',
+  'zh-Hant',
+  'en',
+  'ja',
+  'th',
+  'ar',
+  'pt',
+  'es',
+  'id',
+  'ms',
+  'ru',
+  'tr',
+  'vi',
+] as const
+
+const LOCALE_PREFIX_PATTERN = `(?:${SUPPORTED_LOCALES.join('|')})`
+const LOCALE_PREFIX_RE = new RegExp(`^/${LOCALE_PREFIX_PATTERN}(?=/|$)`)
+const SPACE_MID_RE = new RegExp(
+  `space\\.bilibili\\.com\\/(?:${LOCALE_PREFIX_PATTERN}\\/)?(\\d+)`,
+  'i',
+)
+const MANGA_URL_RE = new RegExp(
+  `manga\\.bilibili\\.com\\/(?:${LOCALE_PREFIX_PATTERN}\\/)?detail\\/mc(\\d{1,12})`,
+  'i',
+)
+
+export function stripLocalePrefix(pathname: string): string {
+  return String(pathname || '').replace(LOCALE_PREFIX_RE, '') || '/'
+}
+
 export const COMMENT_TYPES: Record<number, { name: string; kind: string }> = {
   1: { name: '视频', kind: 'video' },
+  4: { name: '活动', kind: 'activity' },
+  6: { name: '小黑屋', kind: 'blackroom' },
   11: { name: '图文动态', kind: 'dynamic' },
   12: { name: '专栏', kind: 'article' },
   14: { name: '音频', kind: 'audio' },
   17: { name: '动态', kind: 'dynamic' },
   19: { name: '专题', kind: 'topic' },
+  22: { name: '漫画', kind: 'manga' },
   33: { name: '课程', kind: 'cheese' },
 }
 
@@ -49,6 +83,9 @@ export function formatTargetDisplay(
   if (t === 14 && oidStr) {
     return `au${oidStr}`
   }
+  if (t === 22 && oidStr) {
+    return `mc${oidStr}`
+  }
   if (t > 0 && oidStr) {
     return `${t}:${oidStr}`
   }
@@ -71,6 +108,15 @@ export function buildTargetId(
   if (t === 14 && oidStr) {
     return `au${oidStr}`
   }
+  if (t === 22 && oidStr) {
+    return `mc${oidStr}`
+  }
+  if (t === 6 && oidStr) {
+    return `ban${oidStr}`
+  }
+  if (t === 33 && oidStr) {
+    return `cheese_ep${oidStr}`
+  }
   if (extra.dynamicId) {
     return `dyn_${extra.dynamicId}`
   }
@@ -90,6 +136,8 @@ export interface ParsedCommentTarget {
   dynamicId?: string
   epId?: string
   seasonId?: string
+  cheeseEpId?: string
+  cheeseSeasonId?: string
   title?: string
 }
 
@@ -140,7 +188,8 @@ export function parseCommentTarget(input: string): ParsedCommentTarget | null {
       needsResolve: false,
     }
   }
-  const avUrlMatch = raw.match(/video\/av(\d{1,16})/i)
+  const avUrlMatch =
+    raw.match(/video\/av(\d{1,16})/i) || raw.match(/\/list\/[^?#]*[?&]oid=(\d{1,16})/i)
   if (avUrlMatch) {
     const bvid = safeAvidToBvid(avUrlMatch[1])
     if (!bvid) {
@@ -232,6 +281,62 @@ export function parseCommentTarget(input: string): ParsedCommentTarget | null {
       targetId: `dyn_${dynamicId}`,
       kind: 'dynamic',
       needsResolve: true,
+    }
+  }
+
+  // 7.5) 课程：/cheese/play/ep<id> | ss<id>（需在通用 ep/ss 番剧匹配前判定）
+  const cheeseEpMatch = raw.match(/cheese\/play\/ep(\d{1,12})/i)
+  if (cheeseEpMatch) {
+    const oid = cheeseEpMatch[1]
+    return {
+      type: 33,
+      oid,
+      bvid: '',
+      cheeseEpId: oid,
+      targetId: `cheese_ep${oid}`,
+      kind: 'cheese',
+      needsResolve: false,
+    }
+  }
+  const cheeseSsMatch = raw.match(/cheese\/play\/ss(\d{1,12})/i)
+  if (cheeseSsMatch) {
+    const cheeseSeasonId = cheeseSsMatch[1]
+    return {
+      type: 33,
+      oid: null,
+      bvid: '',
+      cheeseSeasonId,
+      targetId: `cheese_ss${cheeseSeasonId}`,
+      kind: 'cheese',
+      needsResolve: true,
+    }
+  }
+
+  // 7.6) 漫画：manga.bilibili.com/(<locale>/)?detail/mc<id> 或 mc<id>
+  const mangaMatch = raw.match(MANGA_URL_RE) || raw.match(/^mc(\d{1,12})$/i)
+  if (mangaMatch) {
+    const oid = mangaMatch[1]
+    return {
+      type: 22,
+      oid,
+      bvid: '',
+      targetId: `mc${oid}`,
+      kind: 'manga',
+      needsResolve: false,
+    }
+  }
+
+  // 7.7) 小黑屋：/blackroom/ban/<id>
+  const blackroomMatch = raw.match(/blackroom\/ban\/(\d{1,12})/i)
+  if (blackroomMatch) {
+    const oid = blackroomMatch[1]
+    return {
+      type: 6,
+      oid,
+      bvid: '',
+      targetId: `ban${oid}`,
+      kind: 'blackroom',
+      needsResolve: false,
     }
   }
 
@@ -359,6 +464,31 @@ export async function resolveCommentTarget(
     }
   }
 
+  if (parsed.cheeseSeasonId) {
+    const data = await apiGet<any>(
+      '/pugv/view/web/season',
+      { season_id: parsed.cheeseSeasonId },
+      { signal, onLog },
+    )
+    const episodes = Array.isArray(data?.episodes) ? data.episodes : []
+    const [firstEp] = episodes
+    if (!firstEp?.id) {
+      throw new ApiError('未能找到对应课程分集的评论区信息')
+    }
+    const oid = String(firstEp.id)
+    const title = data?.title || firstEp.title || ''
+    return {
+      ...parsed,
+      type: 33,
+      oid,
+      bvid: '',
+      targetId: `cheese_ep${oid}`,
+      kind: 'cheese',
+      title,
+      needsResolve: false,
+    }
+  }
+
   if (parsed.epId || parsed.seasonId) {
     const params: Record<string, string> = parsed.epId
       ? { ep_id: parsed.epId }
@@ -407,7 +537,7 @@ export function parseMidInput(input: string): string | null {
   if (!trimmed) {
     return null
   }
-  const match = trimmed.match(/space\.bilibili\.com\/(\d+)/i)
+  const match = trimmed.match(SPACE_MID_RE)
   if (match) {
     return match[1]
   }
@@ -437,8 +567,9 @@ export function readBiliCommentsTarget(bc: Element | null): { type: number; oid:
   }
 
   const rawParams =
-    (typeof bc.getAttribute === 'function' ? bc.getAttribute('data-params') : '') ||
-    (typeof bcAny.params === 'string' ? bcAny.params : '')
+    (typeof bc.getAttribute === 'function'
+      ? bc.getAttribute('data-params') || bc.getAttribute('params')
+      : '') || (typeof bcAny.params === 'string' ? bcAny.params : '')
   if (rawParams) {
     const m = String(rawParams).match(/^\s*(\d+)\s*,\s*(\d+)\s*$/)
     if (m && Number(m[1]) > 0) {
@@ -465,6 +596,37 @@ export function readBiliCommentsTarget(bc: Element | null): { type: number; oid:
   return null
 }
 
+export function readPerformanceReplyTargets(): Array<{ type: number; oid: string }> {
+  const perf = getGlobal().performance
+  if (!perf || typeof perf.getEntriesByType !== 'function') {
+    return []
+  }
+  const entries = perf.getEntriesByType('resource') || []
+  const seen = new Set<string>()
+  const results: Array<{ type: number; oid: string }> = []
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const name = entries[i]?.name
+    if (typeof name !== 'string' || !name.includes('/x/v2/reply')) {
+      continue
+    }
+    try {
+      const u = new URL(name)
+      const type = Number(u.searchParams.get('type'))
+      const oid = String(u.searchParams.get('oid') || '').trim()
+      if (type > 0 && /^\d+$/.test(oid)) {
+        const key = `${type}:${oid}`
+        if (!seen.has(key)) {
+          seen.add(key)
+          results.push({ type, oid })
+        }
+      }
+    } catch {
+      // 忽略非法 URL
+    }
+  }
+  return results
+}
+
 export interface PageTargetContext {
   bvid: string
   avid: string
@@ -479,7 +641,8 @@ export interface PageTargetContext {
   title: string
 }
 
-export function getPageContext(): PageTargetContext {
+export function getPageContext(options: { allowPerfFallback?: boolean } = {}): PageTargetContext {
+  const { allowPerfFallback = true } = options
   const url = typeof window !== 'undefined' ? window.location.href || '' : ''
   const hostWin = typeof window !== 'undefined' ? getHostWindow() : null
   let bvid = ''
@@ -495,12 +658,17 @@ export function getPageContext(): PageTargetContext {
   let title = ''
 
   const bvMatch = url.match(/video\/(bv[0-9a-z]{10})/i) || url.match(/[?&]bvid=(bv[0-9a-z]{10})/i)
-  const avMatch = url.match(/video\/av(\d{1,16})/i)
-  const spaceMatch = url.match(/space\.bilibili\.com\/(\d+)/i)
-  const opusMatch = url.match(/bilibili\.com\/opus\/(\d{10,20})/i)
+  const avMatch =
+    url.match(/video\/av(\d{1,16})/i) || url.match(/\/list\/[^?#]*[?&]oid=(\d{1,16})/i)
+  const spaceMatch = url.match(SPACE_MID_RE)
+  const opusMatch = url.match(/bilibili\.com\/(?:[a-zA-Z-]+\/)?opus\/(\d{10,20})/i)
   const tDynMatch = url.match(/t\.bilibili\.com\/(?:h5\/dynamic\/detail\/)?(\d{10,20})/i)
   const cvMatch = url.match(/read\/mobile\/(\d{1,16})/i) || url.match(/read\/cv(\d{1,16})/i)
   const auMatch = url.match(/audio\/au(\d{1,16})/i)
+  const cheeseEpMatch = url.match(/cheese\/play\/ep(\d{1,12})/i)
+  const cheeseSsMatch = url.match(/cheese\/play\/ss(\d{1,12})/i)
+  const mangaMatch = url.match(MANGA_URL_RE)
+  const blackroomMatch = url.match(/blackroom\/ban\/(\d{1,12})/i)
   const epMatch = url.match(/bangumi\/play\/ep(\d{1,12})/i)
   const ssMatch = url.match(/bangumi\/play\/ss(\d{1,12})/i)
 
@@ -567,6 +735,30 @@ export function getPageContext(): PageTargetContext {
     oid = auMatch[1]
     display = `au${oid}`
     kind = 'audio'
+  } else if (cheeseEpMatch || cheeseSsMatch) {
+    type = 33
+    kind = 'cheese'
+    const bcs = typeof document !== 'undefined' ? document.querySelectorAll('bili-comments') : null
+    const bcTarget = bcs && bcs.length === 1 ? readBiliCommentsTarget(bcs[0]) : null
+    if (bcTarget && bcTarget.type === 33) {
+      oid = bcTarget.oid
+      display = `33:${oid}`
+    } else if (cheeseEpMatch) {
+      oid = cheeseEpMatch[1]
+      display = `33:${oid}`
+    } else if (cheeseSsMatch) {
+      display = `https://www.bilibili.com/cheese/play/ss${cheeseSsMatch[1]}`
+    }
+  } else if (mangaMatch) {
+    type = 22
+    oid = mangaMatch[1]
+    display = `mc${oid}`
+    kind = 'manga'
+  } else if (blackroomMatch) {
+    type = 6
+    oid = blackroomMatch[1]
+    display = `6:${oid}`
+    kind = 'blackroom'
   } else if (epMatch || ssMatch) {
     kind = 'bangumi'
     if (epMatch) {
@@ -633,7 +825,71 @@ export function getPageContext(): PageTargetContext {
     }
   }
 
+  if (allowPerfFallback && !display && typeof document !== 'undefined') {
+    const legacyContainers = document.querySelectorAll('.reply-navigation, .bb-comment')
+    if (legacyContainers.length === 1) {
+      const perfTargets = readPerformanceReplyTargets()
+      if (perfTargets.length > 0) {
+        const [firstTarget] = perfTargets
+        type = firstTarget.type
+        oid = firstTarget.oid
+        bvid = type === 1 ? safeAvidToBvid(oid) : ''
+        if (bvid) {
+          avid = oid
+        }
+        display = formatTargetDisplay(type, oid, { bvid })
+        kind = getCommentTypeKind(type)
+      }
+    }
+  }
+
   return { bvid, avid, mid, type, oid, display, kind, dynamicId, epId, seasonId, title }
+}
+
+export function readLegacyCommentTarget(
+  hostEl: Element | null,
+  options: { allowPerfFallback?: boolean } = {},
+): { type: number; oid: string } | null {
+  const { allowPerfFallback = true } = options
+  let node: Node | null = hostEl
+  let depth = 0
+  while (node && depth++ < 10) {
+    const nodeAny = node as any
+    const vm = nodeAny.__vue__
+    const basic = vm && (vm.data?.basic || vm.item?.basic || vm.card?.basic)
+    if (
+      basic &&
+      Number(basic.comment_type) > 0 &&
+      /^\d+$/.test(String(basic.comment_id_str || '').trim())
+    ) {
+      return {
+        type: Number(basic.comment_type),
+        oid: String(basic.comment_id_str).trim(),
+      }
+    }
+    const v3Props = nodeAny.__vueParentComponent?.props
+    if (v3Props && Number(v3Props.type) > 0 && /^\d+$/.test(String(v3Props.oid || '').trim())) {
+      return {
+        type: Number(v3Props.type),
+        oid: String(v3Props.oid).trim(),
+      }
+    }
+    node = node.parentNode
+  }
+
+  const ctx = getPageContext({ allowPerfFallback })
+  if (ctx.type > 0 && /^\d+$/.test(String(ctx.oid || ''))) {
+    return { type: ctx.type, oid: String(ctx.oid) }
+  }
+
+  if (allowPerfFallback) {
+    const perfTargets = readPerformanceReplyTargets()
+    if (perfTargets.length > 0) {
+      return perfTargets[0]
+    }
+  }
+
+  return null
 }
 
 function getCleanedDocumentTitle(): string {
@@ -731,11 +987,14 @@ export function getTargetTitle(
     }
     const selectors = [
       '.video-title',
+      '.video-toobar_title',
       '.tit',
       '.video-title-item',
       '.opus-module-title__text',
       '.bili-opus-view__title',
       '.title-container .title',
+      '.manga-title',
+      '.season-info-title',
       'h1',
     ]
     for (const sel of selectors) {

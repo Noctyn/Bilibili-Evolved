@@ -7,7 +7,10 @@ import {
   formatTargetDisplay,
   getPageContext,
   getTargetTitle,
+  isSamePageTarget,
   readBiliCommentsTarget,
+  readLegacyCommentTarget,
+  stripLocalePrefix,
 } from '../utils/target'
 
 const ENTRY_STYLE_ID = 'export-comment-page-entry'
@@ -166,6 +169,7 @@ const LIGHT_ENTRY_CSS = `
 .bili-cmt-comment-entry.bili-cmt-dark { background: #2a2c31; color: #a2a7ae; }
 .bili-cmt-comment-entry.bili-cmt-dark:hover { color: var(--theme-color, #00a0d8); background: var(--theme-color-20, rgba(0, 160, 216, 0.2)); }
 .bili-cmt-comment-entry.bili-cmt-dark.is-exporting { color: var(--theme-color, #00a0d8); background: var(--theme-color-20, rgba(0, 160, 216, 0.2)); }
+.bili-cmt-comment-entry.bili-cmt-comment-entry-legacy { float: right; margin-left: 12px; margin-top: 4px; }
 
 @keyframes bceEntryPulse {
   0%, 100% { opacity: 1; transform: scale(1); }
@@ -334,7 +338,7 @@ function isPageDark(): boolean {
 }
 
 function isDynamicDetailRoute(): boolean {
-  const pathname = window.location.pathname || ''
+  const pathname = stripLocalePrefix(window.location.pathname || '')
   const hostname = window.location.hostname || ''
   return (
     /^\/opus\//.test(pathname) ||
@@ -409,9 +413,9 @@ function getCommentEntryVariant(bc: Element): 'compact' | 'ghost' | 'soft' {
   if (bc.closest('.bili-dyn-item')) {
     return 'compact'
   }
-  const pathname = window.location.pathname || ''
+  const pathname = stripLocalePrefix(window.location.pathname || '')
   if (
-    /^\/video\//.test(pathname) ||
+    /^\/(?:video|list|medialist\/play)\//.test(pathname) ||
     /^\/bangumi\/play\//.test(pathname) ||
     isDynamicDetailRoute() ||
     document.getElementById(ENTRY_BTN_ID)
@@ -440,7 +444,9 @@ class PageEntryManager {
   private lastRouteHref = ''
 
   private onLoad = () => {
-    this.pageLoadStamp = Date.now()
+    if (this.pageLoadStamp < 0) {
+      this.pageLoadStamp = Date.now()
+    }
   }
 
   private onDocumentClick = (e: Event) => {
@@ -451,7 +457,11 @@ class PageEntryManager {
     if (!target?.closest) {
       return
     }
-    if (target.closest('.bili-dyn-action, [data-type="comment"], .comment-btn, .reply-btn')) {
+    if (
+      target.closest(
+        '.bili-dyn-action, [data-type="comment"], .comment-btn, .reply-btn, .comment-tab, .nav-tab__item, .n-dynamic',
+      )
+    ) {
       const win = hostGlobal()
       if (this.commentClickTimer) {
         win.clearTimeout(this.commentClickTimer)
@@ -467,7 +477,11 @@ class PageEntryManager {
 
   constructor() {
     if (this.pageLoadStamp < 0 && typeof window !== 'undefined') {
-      hostGlobal().addEventListener('load', this.onLoad, { once: true })
+      const win = hostGlobal()
+      win.addEventListener('load', this.onLoad, { once: true })
+      // 部分页面（如 manga.bilibili.com）因慢速子资源长期停留在 interactive，
+      // 3 秒后兜底放行，仍受 isHostHydrating() 硬门禁保护。
+      win.setTimeout(this.onLoad, 3000)
     }
   }
 
@@ -688,8 +702,8 @@ class PageEntryManager {
   }
 
   private findEntryHost(): { host: Element; build: () => Element } | null {
-    const pathname = window.location.pathname || ''
-    if (/^\/video\//.test(pathname)) {
+    const pathname = stripLocalePrefix(window.location.pathname || '')
+    if (/^\/(?:video|list|medialist\/play)\//.test(pathname)) {
       for (const sel of VIDEO_ENTRY_HOSTS) {
         const host = document.querySelector(sel)
         if (host) {
@@ -952,57 +966,86 @@ class PageEntryManager {
     return true
   }
 
-  private injectLegacyCommentEntry(): boolean {
+  private injectLegacyCommentEntries(): number {
     if (!this.active || this.pageLoadStamp < 0) {
-      return false
+      return 0
     }
-    const selectors = ['.reply-navigation .nav-bar', '.bb-comment .comment-header']
-    for (const sel of selectors) {
-      const host = document.querySelector(sel)
-      if (!host?.isConnected || host.childElementCount === 0 || isHostHydrating(host)) {
-        continue
+    const hostSpecs = [
+      { selector: '.reply-navigation .nav-bar', isBbHeader: false },
+      { selector: '.bb-comment .comment-header', isBbHeader: true },
+    ]
+    let injectedCount = 0
+    for (const spec of hostSpecs) {
+      const hosts = Array.from(document.querySelectorAll(spec.selector))
+      for (const host of hosts) {
+        if (!host.isConnected || host.childElementCount === 0 || isHostHydrating(host)) {
+          continue
+        }
+        if (hasChildAttr(host, 'data-bce-comment-entry', '1')) {
+          continue
+        }
+        const initialTarget = readLegacyCommentTarget(host)
+        const isExp = getExportingState()
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        const legacyClass = spec.isBbHeader ? ' bili-cmt-comment-entry-legacy' : ''
+        const darkClass = isPageDark() ? ' bili-cmt-dark' : ''
+        const exportingClass = isExp ? ' is-exporting' : ''
+        btn.className = `bili-cmt-comment-entry${legacyClass}${darkClass}${exportingClass}`
+        btn.setAttribute('data-bce-comment-entry', '1')
+        btn.setAttribute('aria-label', '导出该评论区')
+        btn.title = '导出该评论区'
+        btn.innerHTML = `${ENTRY_ICON_SVG}<span>${isExp ? '导出中…' : '导出评论'}</span>`
+        btn.addEventListener('click', e => {
+          e.preventDefault()
+          e.stopPropagation()
+          const target =
+            readLegacyCommentTarget(host, { allowPerfFallback: false }) ||
+            initialTarget ||
+            readLegacyCommentTarget(host, { allowPerfFallback: true })
+          const ctx = getPageContext()
+          if (target) {
+            const bvid = target.type === 1 ? safeAvidToBvid(target.oid) : ''
+            const display = formatTargetDisplay(target.type, target.oid, { bvid })
+            const title = getTargetTitle(
+              {
+                type: target.type,
+                oid: target.oid,
+                title: ctx.title && isSamePageTarget(target, ctx) ? ctx.title : '',
+              },
+              host,
+            )
+            openExportPanel(
+              { type: target.type, oid: target.oid, bvid, display, title, sourceEl: host },
+              btn,
+            )
+          } else {
+            openExportPanel(
+              {
+                type: ctx.type,
+                oid: ctx.oid,
+                bvid: ctx.bvid,
+                display: ctx.display || ctx.bvid || '',
+                title: ctx.title || '',
+                sourceEl: host,
+              },
+              btn,
+            )
+          }
+        })
+        host.appendChild(btn)
+        injectedCount++
       }
-      if (hasChildAttr(host, 'data-bce-comment-entry', '1')) {
-        return false
-      }
-      const isExp = getExportingState()
-      const btn = document.createElement('button')
-      btn.type = 'button'
-      const darkClass = isPageDark() ? ' bili-cmt-dark' : ''
-      const exportingClass = isExp ? ' is-exporting' : ''
-      btn.className = `bili-cmt-comment-entry${darkClass}${exportingClass}`
-      btn.setAttribute('data-bce-comment-entry', '1')
-      btn.setAttribute('aria-label', '导出该评论区')
-      btn.title = '导出该评论区'
-      btn.innerHTML = `${ENTRY_ICON_SVG}<span>${isExp ? '导出中…' : '导出评论'}</span>`
-      btn.addEventListener('click', e => {
-        e.preventDefault()
-        e.stopPropagation()
-        const ctx = getPageContext()
-        openExportPanel(
-          {
-            type: ctx.type,
-            oid: ctx.oid,
-            bvid: ctx.bvid,
-            display: ctx.display || ctx.bvid || '',
-            title: ctx.title || '',
-            sourceEl: host,
-          },
-          btn,
-        )
-      })
-      host.appendChild(btn)
-      return true
     }
-    return false
+    return injectedCount
   }
 
   private scanCommentSectionEntries(): number {
     if (!this.active) {
       return 0
     }
-    const bcs = document.querySelectorAll('bili-comments')
     let injectedCount = 0
+    const bcs = document.querySelectorAll('bili-comments')
     if (bcs.length > 0) {
       bcs.forEach(bc => {
         try {
@@ -1013,12 +1056,9 @@ class PageEntryManager {
           // 不污染宿主组件
         }
       })
-      return injectedCount
     }
     try {
-      if (this.injectLegacyCommentEntry()) {
-        injectedCount++
-      }
+      injectedCount += this.injectLegacyCommentEntries()
     } catch {
       // 忽略
     }

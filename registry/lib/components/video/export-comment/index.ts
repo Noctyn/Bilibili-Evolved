@@ -6,13 +6,20 @@ import { options } from './options'
 import { pageEntryManager } from './core/page-entry'
 import { closeExportPanel } from './core/panel-controller'
 
+const localePathGroup = '(?:zh-Hans|zh-Hant|en|ja|th|ar|pt|es|id|ms|ru|tr|vi)'
+
 const extraCommentUrls = [
   /^https:\/\/www\.bilibili\.com\/opus\//,
   /^https:\/\/www\.bilibili\.com\/read\//,
   /^https:\/\/www\.bilibili\.com\/audio\//,
   /^https:\/\/www\.bilibili\.com\/v\/topic\//,
   /^https:\/\/www\.bilibili\.com\/blackboard\//,
+  /^https:\/\/www\.bilibili\.com\/blackroom\//,
   /^https:\/\/h\.bilibili\.com\//,
+  new RegExp(`^https://manga\\.bilibili\\.com/(?:${localePathGroup}/)?detail/`),
+  new RegExp(
+    `^https://www\\.bilibili\\.com/${localePathGroup}/(?:video|list|medialist/play|bangumi/play|cheese|festival|v/topic|opus|read|audio|blackboard|blackroom)/`,
+  ),
 ]
 
 let showEntryListener: ((enabled: boolean) => void) | null = null

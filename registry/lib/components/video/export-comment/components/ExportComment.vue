@@ -76,7 +76,7 @@
               id="be-ec-target"
               v-model="videoBvid"
               type="text"
-              placeholder="BV / 动态 / 图文 / 专栏 / 番剧链接，或 type:oid"
+              placeholder="BV / 动态 / 专栏 / 番剧 / 课程 / 漫画链接，或 type:oid"
               @input="onTargetInput()"
               @keyup.enter="startVideoExport()"
             />
@@ -1375,7 +1375,7 @@ export default Vue.extend({
       const parsed = parseCommentTarget(rawInput)
       if (!parsed) {
         Toast.error(
-          '请输入合法的视频 / 动态 / 专栏 / 番剧链接或 ID（也支持 type:oid）',
+          '请输入合法的视频 / 动态 / 专栏 / 番剧 / 课程 / 漫画链接或 ID（也支持 type:oid）',
           '导出评论区',
           3500,
         )
