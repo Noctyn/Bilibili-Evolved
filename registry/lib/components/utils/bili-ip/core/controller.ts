@@ -1,4 +1,4 @@
-import { initCommentsModule } from '../modules/comments'
+import { initCommentsModule, installCommentHooks, setCommentHooksActive } from '../modules/comments'
 import { initDynamicModule } from '../modules/dynamic'
 import { initHoverCardModule } from '../modules/hoverCard'
 import { initSpaceModule, SurfaceModule } from '../modules/space'
@@ -221,6 +221,8 @@ export function startBiliIp() {
   active = true
   installInterceptor()
   setInterceptorActive(true)
+  installCommentHooks()
+  setCommentHooksActive(true)
 
   if (!hydrationGate) {
     hydrationGate = createHydrationGate({ win: pageWindow, doc: document })
@@ -235,6 +237,7 @@ export function stopBiliIp() {
   active = false
   domBootstrapped = false
   setInterceptorActive(false)
+  setCommentHooksActive(false)
 
   cancelGateWait?.()
   cancelGateWait = null

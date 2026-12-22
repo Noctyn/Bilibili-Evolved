@@ -1,11 +1,12 @@
 /* eslint-disable no-underscore-dangle */
 import {
+  fetchArticlePublishIp,
   fetchDynamicDetailGrpc,
   fetchDynamicSpacePublishIps,
   fetchOpusDetail,
   fetchVideoPublishIp,
 } from '../core/api'
-import { getBiliIpOptions } from '../core/env'
+import { getBiliIpOptions, pageWindow } from '../core/env'
 import { isHostHydrating } from '../core/hydration'
 import { passiveStore } from '../core/interceptor'
 import { extractBvid, extractMidFromUrl, normalizeLocation } from '../core/location'
@@ -14,6 +15,7 @@ import type { SurfaceModule } from './space'
 
 const DYN_PUB_SLOT = 'dyn-pub-ip'
 const OPUS_PUB_SLOT = 'opus-pub-ip'
+const ARTICLE_PUB_SLOT = 'article-pub-ip'
 
 function extractPageDetailDynId(): string {
   if (location.hostname === 't.bilibili.com') {
@@ -249,6 +251,76 @@ export function initDynamicModule(): SurfaceModule {
         )
       : null
 
+  async function hydrateArticlePage() {
+    if (destroyed) {
+      return
+    }
+    const m = location.pathname.match(/^\/read\/cv(\d+)/i)
+    if (!m) {
+      return
+    }
+    const cvId = m[1]
+    const settings = getBiliIpOptions()
+
+    const detailEl = document.querySelector(
+      '.article-detail, .article-read-info',
+    ) as HTMLElement | null
+    if (!detailEl || isHostHydrating(detailEl)) {
+      return
+    }
+    if (!settings.enableDynamic) {
+      removeBadge(detailEl, ARTICLE_PUB_SLOT)
+      delete detailEl.dataset.biliIpPubKey
+      return
+    }
+
+    const publishText = detailEl.querySelector('.publish-text')
+    if (!publishText || isHostHydrating(publishText)) {
+      return
+    }
+
+    if (
+      detailEl.dataset.biliIpPubKey === cvId &&
+      detailEl.querySelector(`[data-bili-ip-slot="${ARTICLE_PUB_SLOT}"]`)
+    ) {
+      return
+    }
+    detailEl.dataset.biliIpPubKey = cvId
+
+    const loc = await fetchArticlePublishIp(cvId)
+    if (destroyed || !loc) {
+      return
+    }
+
+    const curDetail = document.querySelector(
+      '.article-detail, .article-read-info',
+    ) as HTMLElement | null
+    const curPublishText = curDetail?.querySelector('.publish-text')
+    if (!curDetail || !curPublishText || isHostHydrating(curPublishText)) {
+      delete detailEl.dataset.biliIpPubKey
+      return
+    }
+    if (!getBiliIpOptions().enableDynamic) {
+      removeBadge(curDetail, ARTICLE_PUB_SLOT)
+      return
+    }
+
+    const ok = upsertBadge(
+      curPublishText,
+      ARTICLE_PUB_SLOT,
+      createIpBadge({
+        kind: 'publish',
+        location: loc,
+        surface: 'inline',
+        tooltip: `IP属地：${loc}`,
+      }),
+      { mode: 'after' },
+    )
+    if (!ok) {
+      delete detailEl.dataset.biliIpPubKey
+    }
+  }
+
   async function hydrateOpusPage() {
     if (destroyed) {
       return
@@ -271,7 +343,9 @@ export function initDynamicModule(): SurfaceModule {
       return
     }
 
-    const pubTextEl = authEl.querySelector('.opus-module-author__pub__text')
+    const pubTextEl =
+      authEl.querySelector('.opus-module-author__pub__text') ||
+      authEl.querySelector('.opus-module-author__pub')
     if (!pubTextEl || isHostHydrating(pubTextEl)) {
       return
     }
@@ -303,6 +377,12 @@ export function initDynamicModule(): SurfaceModule {
     }
 
     let pubLoc = meta?.pubLocationText || ''
+    if (!pubLoc) {
+      const basic = pageWindow?.__INITIAL_STATE__?.detail?.basic
+      if (basic?.rid_str && basic.article_type === 0) {
+        pubLoc = await fetchArticlePublishIp(basic.rid_str)
+      }
+    }
     if (!pubLoc && meta?.bvid) {
       pubLoc =
         passiveStore.getVideoLocation(meta.bvid) || (await fetchVideoPublishIp({ bvid: meta.bvid }))
@@ -315,7 +395,9 @@ export function initDynamicModule(): SurfaceModule {
     }
 
     const curAuth = document.querySelector('.opus-module-author') as HTMLElement | null
-    const curPubText = curAuth?.querySelector('.opus-module-author__pub__text')
+    const curPubText =
+      curAuth?.querySelector('.opus-module-author__pub__text') ||
+      curAuth?.querySelector('.opus-module-author__pub')
     if (!curAuth || !curPubText || isHostHydrating(curPubText)) {
       delete authEl.dataset.biliIpPubKey
       return
@@ -391,6 +473,7 @@ export function initDynamicModule(): SurfaceModule {
     }
     scanDynamicItems()
     hydrateOpusPage()
+    hydrateArticlePage()
   }
 
   return {

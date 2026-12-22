@@ -56,6 +56,7 @@ export const component = defineComponentMetadata({
     /^https:\/\/search\.bilibili\.com\//,
     /^https:\/\/live\.bilibili\.com\//,
     /^https:\/\/message\.bilibili\.com\//,
+    /^https:\/\/manga\.bilibili\.com\//,
   ],
   options,
 })

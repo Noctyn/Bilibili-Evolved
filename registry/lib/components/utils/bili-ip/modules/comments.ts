@@ -1,5 +1,5 @@
 /* eslint-disable no-underscore-dangle */
-import { getBiliIpOptions } from '../core/env'
+import { getBiliIpOptions, pageWindow } from '../core/env'
 import { passiveStore } from '../core/interceptor'
 import { extractMidFromUrl, normalizeLocation } from '../core/location'
 import { createIpBadge, removeBadge, upsertBadge } from '../ui/badge'
@@ -8,8 +8,46 @@ import type { SurfaceModule } from './space'
 
 const PUB_SLOT = 'comment-pub-ip'
 
-function getLitDataLocation(rendererEl: any): string {
-  const candidates = [rendererEl?.data, rendererEl?.__data, rendererEl?._data]
+const patchedLitPrototypes = new WeakSet<object>()
+const patchedBbConstructors = new WeakSet<object>()
+
+let commentHooksInstalled = false
+let commentHooksActive = false
+
+function escapeHtml(str: string): string {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+export function injectBbCommentLocationHtml(html: string, rawLocation: unknown): string {
+  if (typeof html !== 'string' || !html) {
+    return html
+  }
+  if (html.includes(`data-bili-ip-slot="${PUB_SLOT}"`)) {
+    return html
+  }
+  const loc = normalizeLocation(rawLocation)
+  if (!loc) {
+    return html
+  }
+
+  const safeLoc = escapeHtml(loc)
+  const badgeHtml = `<span class="bili-ip-badge bili-ip-badge--publish" data-bili-ip-kind="publish" data-bili-ip-slot="${PUB_SLOT}" title="IP属地：${safeLoc}">IP属地：${safeLoc}</span>`
+
+  if (/<span class="reply-time">[\s\S]*?<\/span>/.test(html)) {
+    return html.replace(/(<span class="reply-time">[\s\S]*?<\/span>)/, `$1${badgeHtml}`)
+  }
+  if (/<span class="time">[\s\S]*?<\/span>/.test(html)) {
+    return html.replace(/(<span class="time">[\s\S]*?<\/span>)/, `$1${badgeHtml}`)
+  }
+  return html
+}
+
+function getLitDataLocation(el: any): string {
+  const candidates = [el?.data, el?.__data, el?._data]
   for (const d of candidates) {
     const loc = normalizeLocation(d?.reply_control?.location)
     if (loc) {
@@ -29,6 +67,180 @@ function getLitDataMeta(rendererEl: any) {
     mid: d.mid ? String(d.mid) : '',
     text: d.content?.message || '',
     timeText: d.reply_control?.time_desc || '',
+  }
+}
+
+function getVueReplyLocation(itemEl: any): string {
+  try {
+    const nodes = [itemEl, itemEl?.wrappedJSObject]
+    for (const node of nodes) {
+      if (!node || typeof node !== 'object') {
+        continue
+      }
+      let vueEntries: any[] = []
+      if (Array.isArray(node.__vue__)) {
+        vueEntries = node.__vue__
+      } else if (node.__vue__) {
+        vueEntries = [node.__vue__]
+      }
+      for (const v of vueEntries) {
+        const props = v?.vnode?.props || v?.$props || v?.props
+        const loc = normalizeLocation(
+          props?.subReply?.reply_control?.location || props?.reply?.reply_control?.location,
+        )
+        if (loc) {
+          return loc
+        }
+      }
+      const pc = node.__vueParentComponent
+      if (pc?.props) {
+        const loc = normalizeLocation(
+          pc.props.subReply?.reply_control?.location || pc.props.reply?.reply_control?.location,
+        )
+        if (loc) {
+          return loc
+        }
+      }
+    }
+  } catch {
+    // ignore cross-realm Vue access errors
+  }
+  return ''
+}
+
+function updateLitActionButtons(actionsEl: any) {
+  const sr: ShadowRoot | null = actionsEl?.shadowRoot || null
+  if (!sr) {
+    return
+  }
+  const pubdate = sr.querySelector('#pubdate')
+  if (!pubdate) {
+    return
+  }
+  if (!commentHooksActive || !getBiliIpOptions().enableComments) {
+    removeBadge(sr, PUB_SLOT)
+    return
+  }
+  const loc = getLitDataLocation(actionsEl)
+  if (!loc) {
+    return
+  }
+  ensureShadowStyle(sr)
+  const badge = createIpBadge({
+    kind: 'publish',
+    location: loc,
+    surface: 'inline',
+    tooltip: `IP属地：${loc}`,
+  })
+  upsertBadge(pubdate, PUB_SLOT, badge, { mode: 'after' })
+}
+
+function patchLitActionButtonsClass(ctor: any) {
+  const proto = ctor?.prototype
+  if (!proto || typeof proto.update !== 'function' || patchedLitPrototypes.has(proto)) {
+    return ctor
+  }
+  patchedLitPrototypes.add(proto)
+  const origUpdate = proto.update
+  proto.update = function patchedUpdate(...args: any[]) {
+    const res = origUpdate.apply(this, args)
+    try {
+      updateLitActionButtons(this)
+    } catch {
+      // keep host comment component resilient
+    }
+    return res
+  }
+  return ctor
+}
+
+function wrapBbReplyMethod(proto: any, method: string) {
+  const orig = proto[method]
+  if (typeof orig !== 'function') {
+    return
+  }
+  proto[method] = function patchedCreateReply(item: any, ...rest: any[]) {
+    const html = orig.call(this, item, ...rest)
+    if (!commentHooksActive || !getBiliIpOptions().enableComments) {
+      return html
+    }
+    try {
+      return injectBbCommentLocationHtml(html, item?.reply_control?.location)
+    } catch {
+      return html
+    }
+  }
+}
+
+function patchBbCommentClass(bbCommentCtor: any) {
+  const proto = bbCommentCtor?.prototype
+  if (!proto || patchedBbConstructors.has(bbCommentCtor)) {
+    return
+  }
+  patchedBbConstructors.add(bbCommentCtor)
+  wrapBbReplyMethod(proto, '_createListCon')
+  wrapBbReplyMethod(proto, '_createSubReplyItem')
+}
+
+export function setCommentHooksActive(flag: boolean) {
+  commentHooksActive = Boolean(flag)
+}
+
+export function installCommentHooks() {
+  if (commentHooksInstalled || !pageWindow) {
+    return
+  }
+  commentHooksInstalled = true
+
+  try {
+    const ce = pageWindow.customElements
+    if (ce && typeof ce.define === 'function') {
+      const existing =
+        typeof ce.get === 'function' ? ce.get('bili-comment-action-buttons-renderer') : null
+      if (existing) {
+        patchLitActionButtonsClass(existing)
+      } else {
+        const origDefine = ce.define.bind(ce)
+        ce.define = function patchedDefine(name: string, ctor: any, options?: any) {
+          if (name === 'bili-comment-action-buttons-renderer' && typeof ctor === 'function') {
+            try {
+              patchLitActionButtonsClass(ctor)
+            } catch {
+              // fallback to unpatched ctor
+            }
+          }
+          return origDefine(name, ctor, options)
+        }
+      }
+    }
+  } catch {
+    // ignore environments with non-configurable customElements
+  }
+
+  try {
+    if (pageWindow.bbComment) {
+      patchBbCommentClass(pageWindow.bbComment)
+    } else {
+      let currentBbComment: any
+      Object.defineProperty(pageWindow, 'bbComment', {
+        configurable: true,
+        get() {
+          return currentBbComment
+        },
+        set(val: any) {
+          currentBbComment = val
+          if (val) {
+            try {
+              patchBbCommentClass(val)
+            } catch {
+              // ignore patch error
+            }
+          }
+        },
+      })
+    }
+  } catch {
+    // ignore non-configurable window.bbComment
   }
 }
 
@@ -115,9 +327,10 @@ export function initCommentsModule(): SurfaceModule {
         removeBadge(actions.shadowRoot, PUB_SLOT)
         return
       }
-      let loc = getLitDataLocation(rendererEl)
+      let loc = getLitDataLocation(actions) || getLitDataLocation(rendererEl)
       if (!loc) {
-        const litMeta = getLitDataMeta(rendererEl)
+        const actionsMeta = getLitDataMeta(actions)
+        const litMeta = actionsMeta.rpid ? actionsMeta : getLitDataMeta(rendererEl)
         const domMeta = extractRendererDomMeta(rendererEl)
         loc = passiveStore.lookupReplyLocation({
           rpid: litMeta.rpid || rendererEl.getAttribute('data-id') || '',
@@ -171,9 +384,11 @@ export function initCommentsModule(): SurfaceModule {
       processCommentRenderer(r, enabled)
     }
 
-    const legacyItems = root.querySelectorAll('.reply-item, .sub-reply-item')
+    const legacyItems = root.querySelectorAll('.reply-item, .sub-reply-item, .list-item')
     for (const item of legacyItems) {
-      const timeEl = item.querySelector('.reply-time, .sub-reply-time')
+      const timeEl = item.querySelector(
+        '.reply-time, .sub-reply-time, .info > .time, .reply-info > .time, .sub-reply-info > .time',
+      )
       if (!timeEl) {
         continue
       }
@@ -181,19 +396,23 @@ export function initCommentsModule(): SurfaceModule {
         removeBadge(item, PUB_SLOT)
         continue
       }
-      const rpid = item.getAttribute('data-id') || ''
-      const userLink = item.querySelector('.user-name, .sub-user-name')
-      const mid =
-        userLink?.getAttribute('data-user-id') ||
-        extractMidFromUrl(userLink?.getAttribute('href') || '') ||
-        ''
-      const msgEl = item.querySelector('.reply-content, .sub-reply-content')
-      const loc = passiveStore.lookupReplyLocation({
-        rpid,
-        mid,
-        text: msgEl?.textContent || '',
-        timeText: timeEl.textContent || '',
-      })
+      let loc = getVueReplyLocation(item)
+      if (!loc) {
+        const rpid = item.getAttribute('data-id') || ''
+        const userLink = item.querySelector('.user-name, .sub-user-name, .user .name')
+        const mid =
+          userLink?.getAttribute('data-user-id') ||
+          userLink?.getAttribute('data-usercard-mid') ||
+          extractMidFromUrl(userLink?.getAttribute('href') || '') ||
+          ''
+        const msgEl = item.querySelector('.reply-content, .sub-reply-content, .text, .text-con')
+        loc = passiveStore.lookupReplyLocation({
+          rpid,
+          mid,
+          text: msgEl?.textContent || '',
+          timeText: timeEl.textContent || '',
+        })
+      }
       if (loc) {
         const badge = createIpBadge({
           kind: 'publish',

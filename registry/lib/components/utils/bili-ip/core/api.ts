@@ -360,6 +360,45 @@ export async function fetchOpusDetail(opusId: string): Promise<OpusDetailMeta | 
   })
 }
 
+export async function fetchArticlePublishIp(cvId: string | number): Promise<string> {
+  const idStr = String(cvId || '').trim()
+  if (!idStr || !/^\d+$/.test(idStr)) {
+    return ''
+  }
+  const cacheKey = `articleip:${idStr}`
+  const cached = sharedCache.get<string>(cacheKey)
+  if (typeof cached === 'string') {
+    return normalizeLocation(cached)
+  }
+
+  return apiQueue.run(cacheKey, async () => {
+    const again = sharedCache.get<string>(cacheKey)
+    if (typeof again === 'string') {
+      return normalizeLocation(again)
+    }
+    try {
+      const res = await gmRequest({
+        method: 'GET',
+        url: `https://api.bilibili.com/x/article/viewinfo?id=${encodeURIComponent(idStr)}`,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          Referer: `https://www.bilibili.com/read/cv${idStr}`,
+        },
+        anonymous: false,
+      })
+      const json = parseJsonSafe(res.responseText)
+      if (!json || json.code !== 0) {
+        return ''
+      }
+      const loc = normalizeLocation(json.data?.location)
+      sharedCache.set(cacheKey, loc, loc ? TTL_DYN_IP : 5 * 60 * 1000)
+      return loc
+    } catch {
+      return ''
+    }
+  })
+}
+
 export async function fetchDynamicSpacePublishIps(
   hostMid: string | number,
 ): Promise<Record<string, string>> {

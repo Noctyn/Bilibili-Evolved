@@ -96,7 +96,10 @@ export function initVideoModule(): SurfaceModule {
   })
 
   function refresh() {
-    if (destroyed || !/^\/(video|list|bangumi\/play)\//.test(location.pathname)) {
+    if (
+      destroyed ||
+      !/^\/(video|list|bangumi\/play|cheese\/play|festival)\//.test(location.pathname)
+    ) {
       return
     }
     refreshVideoPublishIp()
