@@ -115,8 +115,8 @@ html[data-dark="true"] .export-comment-panel {
   width: 32px;
   height: 32px;
   border-radius: 9px;
-  background: var(--theme-color-10, rgba(251, 114, 153, 0.12));
-  color: var(--theme-color, #fb7299);
+  background: var(--theme-color-10, rgba(0, 160, 216, 0.12));
+  color: var(--theme-color, #00a0d8);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -154,8 +154,8 @@ html[data-dark="true"] .export-comment-panel {
   transition: background-color 0.15s, color 0.15s;
 }
 .export-comment-panel .export-comment-panel-header .close-btn:hover {
-  color: var(--theme-color, #fb7299);
-  background: var(--theme-color-10, rgba(251, 114, 153, 0.1));
+  color: var(--theme-color, #00a0d8);
+  background: var(--theme-color-10, rgba(0, 160, 216, 0.1));
 }
 .export-comment-panel .tab-selectors {
   display: flex;
@@ -186,7 +186,7 @@ html[data-dark="true"] .export-comment-panel {
 .export-comment-panel .tab-selectors .tab-selector.active {
   background: var(--ec-active-pill-bg);
   border-color: var(--ec-active-pill-border);
-  color: var(--theme-color, #fb7299);
+  color: var(--theme-color, #00a0d8);
   box-shadow: var(--ec-seg-shadow);
 }
 .export-comment-panel .tab-content {
@@ -225,8 +225,8 @@ html[data-dark="true"] .export-comment-panel {
   height: 18px;
   padding: 0 7px;
   border-radius: 999px;
-  background: var(--theme-color-10, rgba(251, 114, 153, 0.12));
-  color: var(--theme-color, #fb7299);
+  background: var(--theme-color-10, rgba(0, 160, 216, 0.12));
+  color: var(--theme-color, #00a0d8);
   font-size: 11px;
   font-weight: 600;
   line-height: 1;
@@ -244,12 +244,12 @@ html[data-dark="true"] .export-comment-panel {
   font-size: 11.5px;
   font-weight: 600;
   font-family: inherit;
-  color: var(--theme-color, #fb7299);
+  color: var(--theme-color, #00a0d8);
   cursor: pointer;
   white-space: nowrap;
 }
 .export-comment-panel .form-group .quick-fill-btn:hover {
-  background: var(--theme-color-10, rgba(251, 114, 153, 0.1));
+  background: var(--theme-color-10, rgba(0, 160, 216, 0.1));
 }
 .export-comment-panel .input-wrap {
   position: relative;
@@ -269,7 +269,7 @@ html[data-dark="true"] .export-comment-panel {
   outline: none;
   transition: border-color 0.15s, background-color 0.15s, box-shadow 0.15s;
   color: var(--ec-text-primary);
-  caret-color: var(--theme-color, #fb7299);
+  caret-color: var(--theme-color, #00a0d8);
 }
 .export-comment-panel .input-wrap input[type='text']::placeholder,
 .export-comment-panel .input-wrap input[type='number']::placeholder {
@@ -278,9 +278,9 @@ html[data-dark="true"] .export-comment-panel {
 }
 .export-comment-panel .input-wrap input[type='text']:focus,
 .export-comment-panel .input-wrap input[type='number']:focus {
-  border-color: var(--theme-color, #fb7299);
+  border-color: var(--theme-color, #00a0d8);
   background: var(--ec-surface-input-focus);
-  box-shadow: 0 0 0 3px var(--theme-color-20, rgba(251, 114, 153, 0.2));
+  box-shadow: 0 0 0 3px var(--theme-color-20, rgba(0, 160, 216, 0.2));
 }
 .export-comment-panel .input-wrap.has-clear input {
   padding-right: 30px;
@@ -355,7 +355,7 @@ html[data-dark="true"] .export-comment-panel {
 .export-comment-panel .segmented-control .segmented-item input:checked + span {
   background: var(--ec-active-pill-bg);
   border-color: var(--ec-active-pill-border);
-  color: var(--theme-color, #fb7299);
+  color: var(--theme-color, #00a0d8);
   box-shadow: var(--ec-seg-shadow);
 }
 .export-comment-panel .switch-card {
@@ -416,7 +416,7 @@ html[data-dark="true"] .export-comment-panel {
   transition: transform 0.18s;
 }
 .export-comment-panel .switch-card .switch-label input:checked + .switch-track {
-  background: var(--theme-color, #fb7299);
+  background: var(--theme-color, #00a0d8);
 }
 .export-comment-panel .switch-card .switch-label input:checked + .switch-track::after {
   transform: translateX(15px);
@@ -439,7 +439,7 @@ html[data-dark="true"] .export-comment-panel {
   transition: all 0.16s;
 }
 .export-comment-panel .action-btn.primary-btn {
-  background: var(--theme-color, #fb7299);
+  background: var(--theme-color, #00a0d8);
   color: #ffffff;
 }
 .export-comment-panel .action-btn.primary-btn:hover:not(:disabled) {
@@ -465,7 +465,7 @@ html[data-dark="true"] .export-comment-panel {
   border: none;
   padding: 4px 8px;
   border-radius: 6px;
-  color: var(--theme-color, #00aeec);
+  color: var(--theme-color, #00a0d8);
   font-size: 12px;
   font-weight: 600;
   font-family: inherit;
@@ -475,7 +475,7 @@ html[data-dark="true"] .export-comment-panel {
   gap: 3px;
 }
 .export-comment-panel .text-btn:hover {
-  background: var(--theme-color-10, rgba(251, 114, 153, 0.1));
+  background: var(--theme-color-10, rgba(0, 160, 216, 0.1));
 }
 .export-comment-panel .progress-overlay {
   display: flex;
@@ -507,7 +507,7 @@ html[data-dark="true"] .export-comment-panel {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--theme-color, #fb7299);
+  background: var(--theme-color, #00a0d8);
   flex-shrink: 0;
   animation: beEcPulse 1.4s ease-in-out infinite;
 }
@@ -522,7 +522,7 @@ html[data-dark="true"] .export-comment-panel {
 }
 .export-comment-panel .progress-overlay .progress-header .percent {
   font-size: 12px;
-  color: var(--theme-color, #fb7299);
+  color: var(--theme-color, #00a0d8);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -533,13 +533,13 @@ html[data-dark="true"] .export-comment-panel {
   overflow: hidden;
 }
 .export-comment-panel .progress-overlay .progress-bar-container .progress-bar-fill {
-  background: linear-gradient(90deg, var(--theme-color, #fb7299), var(--theme-color-60, #ff9eb6));
+  background: linear-gradient(90deg, var(--theme-color, #00a0d8), var(--theme-color-60, rgba(0, 160, 216, 0.6)));
   height: 100%;
   border-radius: 999px;
   transition: width 0.25s ease;
 }
 .export-comment-panel .progress-overlay .progress-bar-container .progress-bar-fill.indeterminate {
-  background: linear-gradient(90deg, transparent, var(--theme-color, #fb7299), transparent);
+  background: linear-gradient(90deg, transparent, var(--theme-color, #00a0d8), transparent);
   animation: beEcSlide 1.4s ease-in-out infinite;
 }
 .export-comment-panel .progress-overlay .stats-summary {
@@ -552,8 +552,8 @@ html[data-dark="true"] .export-comment-panel {
   flex-wrap: wrap;
 }
 .export-comment-panel .progress-overlay .stats-summary .badge {
-  background: var(--theme-color-10, rgba(251, 114, 153, 0.12));
-  color: var(--theme-color, #fb7299);
+  background: var(--theme-color-10, rgba(0, 160, 216, 0.12));
+  color: var(--theme-color, #00a0d8);
   padding: 1px 7px;
   border-radius: 999px;
   font-weight: 700;
@@ -677,11 +677,11 @@ html[data-dark="true"] .export-comment-panel {
   gap: 2px;
 }
 .export-comment-panel .dashboard-overlay .dashboard-summary-cards .summary-card:first-child {
-  background: var(--theme-color-10, rgba(251, 114, 153, 0.1));
-  border-color: var(--theme-color-20, rgba(251, 114, 153, 0.25));
+  background: var(--theme-color-10, rgba(0, 160, 216, 0.1));
+  border-color: var(--theme-color-20, rgba(0, 160, 216, 0.25));
 }
 .export-comment-panel .dashboard-overlay .dashboard-summary-cards .summary-card:first-child .card-num {
-  color: var(--theme-color, #fb7299);
+  color: var(--theme-color, #00a0d8);
 }
 .export-comment-panel .dashboard-overlay .dashboard-summary-cards .summary-card .card-num {
   font-size: 18px;
@@ -754,8 +754,8 @@ html[data-dark="true"] .export-comment-panel {
   flex-shrink: 0;
 }
 .export-comment-panel .dashboard-overlay .dashboard-charts .chart-bar-row .chart-rank.top-1 {
-  background: var(--theme-color-10, rgba(251, 114, 153, 0.14));
-  color: var(--theme-color, #fb7299);
+  background: var(--theme-color-10, rgba(0, 160, 216, 0.14));
+  color: var(--theme-color, #00a0d8);
 }
 .export-comment-panel .dashboard-overlay .dashboard-charts .chart-bar-row .chart-bar-label {
   width: 52px;
@@ -774,7 +774,7 @@ html[data-dark="true"] .export-comment-panel {
   overflow: hidden;
 }
 .export-comment-panel .dashboard-overlay .dashboard-charts .chart-bar-row .chart-bar-bg .chart-bar-fill {
-  background: var(--theme-color, #fb7299);
+  background: var(--theme-color, #00a0d8);
   height: 100%;
   border-radius: 999px;
   transition: width 0.35s ease;
