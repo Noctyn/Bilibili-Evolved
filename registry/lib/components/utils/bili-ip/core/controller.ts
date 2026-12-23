@@ -5,12 +5,18 @@ import { initSpaceModule, SurfaceModule } from '../modules/space'
 import { initVideoModule } from '../modules/video'
 import { closeSettingsModal, openSettingsModal } from '../ui/settingsModal'
 import { injectGlobalStyle, removeGlobalStyle } from '../ui/styles'
-import { pageWindow } from './env'
+import { fetchArticlePublishIp, fetchHomeIp, fetchVideoPublishIp } from './api'
+import { sharedCache } from './cache'
+import { getBiliIpOptions, invalidateBiliIpOptionsCache, pageWindow } from './env'
 import { createHydrationGate, HydrationGate, isDocumentHydrating } from './hydration'
-import { installInterceptor, setInterceptorActive } from './interceptor'
+import { installInterceptor, passiveStore, setInterceptorActive } from './interceptor'
+import { extractBvid } from './location'
 
 const HOVER_CARD_FAST_SELECTOR =
   'bili-user-profile, .bili-user-profile, .user-card-m-exp, .user-card-m, .avatar-panel-popover'
+
+const NOISY_MUTATION_SELECTOR =
+  '#bilibili-player, .bpx-player-container, .bpx-player-row-dm-wrap, .bili-danmaku-x-dm, [data-bili-ip-slot]'
 
 const SHADOW_CLEANUP_SELECTORS = [
   'bili-comments',
@@ -27,13 +33,106 @@ let domBootstrapped = false
 let spaHooksInstalled = false
 let hydrationGate: HydrationGate | null = null
 let cancelGateWait: (() => void) | null = null
-let modules: SurfaceModule[] = []
+let spaceMod: SurfaceModule | null = null
 let hoverCardMod: SurfaceModule | null = null
+let commentsMod: SurfaceModule | null = null
+let videoMod: SurfaceModule | null = null
+let dynamicMod: SurfaceModule | null = null
 let rootObserver: MutationObserver | null = null
 let refreshScheduled = false
+let pendingForceRefresh = false
 let refreshTimer: ReturnType<typeof setTimeout> | null = null
 let postMountTimer: ReturnType<typeof setTimeout> | null = null
 let routeSettleTimer: ReturnType<typeof setTimeout> | null = null
+
+function prefetchCurrentPageIp() {
+  if (typeof location === 'undefined') {
+    return
+  }
+  try {
+    const opts = getBiliIpOptions()
+    const host = location.hostname
+    const path = location.pathname
+
+    if (host.startsWith('space.bilibili.com')) {
+      if (opts.enableSpace && opts.accessKey) {
+        const m = path.match(/^\/(\d+)/)
+        if (m) {
+          fetchHomeIp(m[1]).catch(() => undefined)
+        }
+      }
+      return
+    }
+
+    if (host === 'www.bilibili.com') {
+      if (opts.enableVideo && /^\/(video|list|bangumi\/play|cheese\/play|festival)\//.test(path)) {
+        const bvid = extractBvid(path) || extractBvid(location.href)
+        if (bvid) {
+          fetchVideoPublishIp({ bvid }).catch(() => undefined)
+        }
+        return
+      }
+      if (opts.enableDynamic) {
+        const cvMatch = path.match(/^\/read\/cv(\d+)/i)
+        if (cvMatch) {
+          fetchArticlePublishIp(cvMatch[1]).catch(() => undefined)
+        }
+      }
+    }
+  } catch {
+    // never block page startup
+  }
+}
+
+function getActiveModules(): SurfaceModule[] {
+  const host = typeof location !== 'undefined' ? location.hostname : ''
+  const path = typeof location !== 'undefined' ? location.pathname : ''
+  const list: SurfaceModule[] = []
+
+  if (host.startsWith('space.bilibili.com')) {
+    if (spaceMod) {
+      list.push(spaceMod)
+    }
+    if (dynamicMod) {
+      list.push(dynamicMod)
+    }
+    if (commentsMod) {
+      list.push(commentsMod)
+    }
+    return list
+  }
+
+  if (host === 't.bilibili.com') {
+    if (dynamicMod) {
+      list.push(dynamicMod)
+    }
+    if (commentsMod) {
+      list.push(commentsMod)
+    }
+    return list
+  }
+
+  if (host === 'search.bilibili.com' || host === 'message.bilibili.com') {
+    return list
+  }
+
+  if (host === 'www.bilibili.com') {
+    if (videoMod && /^\/(video|list|bangumi\/play|cheese\/play|festival)\//.test(path)) {
+      list.push(videoMod)
+    }
+    if (
+      dynamicMod &&
+      (path.startsWith('/opus/') || /^\/read\/cv\d+/i.test(path) || path.startsWith('/v/topic/'))
+    ) {
+      list.push(dynamicMod)
+    }
+  }
+
+  if (commentsMod) {
+    list.push(commentsMod)
+  }
+  return list
+}
 
 function mutationsTouchHoverCard(records: MutationRecord[]): boolean {
   if (!hoverCardMod || !Array.isArray(records)) {
@@ -62,28 +161,60 @@ function mutationsTouchHoverCard(records: MutationRecord[]): boolean {
   return false
 }
 
-export function refreshAll() {
+function areAllMutationsNoisy(records: MutationRecord[]): boolean {
+  if (!Array.isArray(records) || records.length === 0) {
+    return true
+  }
+  for (const rec of records) {
+    try {
+      const { target } = rec
+      if (!target || !(target instanceof Element)) {
+        return false
+      }
+      if (!target.closest?.(NOISY_MUTATION_SELECTOR)) {
+        return false
+      }
+    } catch {
+      return false
+    }
+  }
+  return true
+}
+
+export function refreshAll({ force = true }: { force?: boolean } = {}) {
   if (!active || !domBootstrapped || isDocumentHydrating(pageWindow, document)) {
     return
   }
-  for (const mod of modules) {
+  const activeModules = getActiveModules()
+  if (force && hoverCardMod) {
+    activeModules.push(hoverCardMod)
+  }
+  for (const mod of activeModules) {
     try {
-      mod.refresh()
+      mod.refresh({ force })
     } catch {
       // keep other modules resilient
     }
   }
 }
 
-function scheduleRefresh(delay = 150) {
-  if (!active || !domBootstrapped || refreshScheduled) {
+function scheduleRefresh(delay = 150, { force = false }: { force?: boolean } = {}) {
+  if (!active || !domBootstrapped) {
+    return
+  }
+  if (force) {
+    pendingForceRefresh = true
+  }
+  if (refreshScheduled) {
     return
   }
   refreshScheduled = true
   refreshTimer = setTimeout(() => {
     refreshTimer = null
     refreshScheduled = false
-    refreshAll()
+    const useForce = pendingForceRefresh
+    pendingForceRefresh = false
+    refreshAll({ force: useForce })
   }, delay)
 }
 
@@ -91,7 +222,8 @@ export function openSettings() {
   injectGlobalStyle()
   openSettingsModal({
     onChanged: () => {
-      refreshAll()
+      invalidateBiliIpOptionsCache()
+      refreshAll({ force: true })
     },
   })
 }
@@ -110,17 +242,23 @@ function installSpaRouteHooks() {
         return
       }
       lastHrefKey = nextKey
-      if (!active || !domBootstrapped) {
+      passiveStore.clearReplies()
+      if (!active) {
+        return
+      }
+      prefetchCurrentPageIp()
+      if (!domBootstrapped) {
         return
       }
       hydrationGate?.resetSettle()
-      scheduleRefresh(250)
+      scheduleRefresh(250, { force: true })
       if (routeSettleTimer !== null) {
         clearTimeout(routeSettleTimer)
       }
       routeSettleTimer = setTimeout(() => {
         routeSettleTimer = null
-        scheduleRefresh(150)
+        hydrationGate?.canInject()
+        scheduleRefresh(150, { force: true })
       }, 800)
     } catch {
       // never let script errors propagate into host router
@@ -155,21 +293,18 @@ function bootstrapDom() {
   injectGlobalStyle()
 
   const ctx = { openSettings }
+  spaceMod = initSpaceModule(ctx)
   hoverCardMod = initHoverCardModule(ctx)
-  modules = [
-    initSpaceModule(ctx),
-    hoverCardMod,
-    initCommentsModule(),
-    initVideoModule(),
-    initDynamicModule(),
-  ]
+  commentsMod = initCommentsModule()
+  videoMod = initVideoModule()
+  dynamicMod = initDynamicModule()
 
   installSpaRouteHooks()
 
   const rootTarget = document.body || document.documentElement
   if (rootTarget) {
     rootObserver = new MutationObserver(records => {
-      if (!active) {
+      if (!active || areAllMutationsNoisy(records)) {
         return
       }
       if (mutationsTouchHoverCard(records) && !isDocumentHydrating(pageWindow, document)) {
@@ -184,10 +319,10 @@ function bootstrapDom() {
     rootObserver.observe(rootTarget, { childList: true, subtree: true })
   }
 
-  refreshAll()
+  refreshAll({ force: true })
   postMountTimer = setTimeout(() => {
     postMountTimer = null
-    scheduleRefresh(150)
+    scheduleRefresh(150, { force: true })
   }, 800)
 }
 
@@ -214,8 +349,9 @@ function removeInjectedDomInTree(root: Document | ShadowRoot | Element) {
 }
 
 export function startBiliIp() {
+  invalidateBiliIpOptionsCache()
   if (active) {
-    refreshAll()
+    refreshAll({ force: true })
     return
   }
   active = true
@@ -223,6 +359,7 @@ export function startBiliIp() {
   setInterceptorActive(true)
   installCommentHooks()
   setCommentHooksActive(true)
+  prefetchCurrentPageIp()
 
   if (!hydrationGate) {
     hydrationGate = createHydrationGate({ win: pageWindow, doc: document })
@@ -238,6 +375,9 @@ export function stopBiliIp() {
   domBootstrapped = false
   setInterceptorActive(false)
   setCommentHooksActive(false)
+  invalidateBiliIpOptionsCache()
+  sharedCache.flushNow()
+  hydrationGate?.resetSettle()
 
   cancelGateWait?.()
   cancelGateWait = null
@@ -247,6 +387,7 @@ export function stopBiliIp() {
     refreshTimer = null
   }
   refreshScheduled = false
+  pendingForceRefresh = false
 
   if (postMountTimer !== null) {
     clearTimeout(postMountTimer)
@@ -261,15 +402,22 @@ export function stopBiliIp() {
   rootObserver?.disconnect()
   rootObserver = null
 
-  for (const mod of modules) {
+  const allMods = [spaceMod, hoverCardMod, commentsMod, videoMod, dynamicMod]
+  for (const mod of allMods) {
+    if (!mod) {
+      continue
+    }
     try {
       mod.destroy()
     } catch {
       // ignore teardown errors
     }
   }
-  modules = []
+  spaceMod = null
   hoverCardMod = null
+  commentsMod = null
+  videoMod = null
+  dynamicMod = null
 
   closeSettingsModal()
   if (typeof document !== 'undefined') {

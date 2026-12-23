@@ -24,15 +24,24 @@ function resolvePageWindow(): any {
 export const pageWindow: any = resolvePageWindow()
 
 const MEMORY_CACHE = new Map<string, unknown>()
+let cachedOptions: Options | null = null
+
+export function invalidateBiliIpOptionsCache(): void {
+  cachedOptions = null
+}
 
 export function getBiliIpOptions(): Options {
+  if (cachedOptions) {
+    return cachedOptions
+  }
   try {
     const compSettings = getComponentSettings<Options>('biliIp')
     if (compSettings && compSettings.options) {
-      return {
+      cachedOptions = {
         ...DEFAULT_OPTIONS,
         ...compSettings.options,
       }
+      return cachedOptions
     }
   } catch {
     // fallback if called before registry setup
@@ -41,6 +50,7 @@ export function getBiliIpOptions(): Options {
 }
 
 export function saveBiliIpOptions(partial: Partial<Options>): void {
+  cachedOptions = null
   try {
     const compSettings = getComponentSettings<Options>('biliIp')
     if (compSettings && compSettings.options) {
@@ -48,6 +58,10 @@ export function saveBiliIpOptions(partial: Partial<Options>): void {
         if (v !== undefined) {
           ;(compSettings.options as Record<string, unknown>)[k] = v
         }
+      }
+      cachedOptions = {
+        ...DEFAULT_OPTIONS,
+        ...compSettings.options,
       }
     }
   } catch {

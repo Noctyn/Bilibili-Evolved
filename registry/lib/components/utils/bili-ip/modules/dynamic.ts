@@ -114,19 +114,7 @@ function findDynMetadata(itemEl: Element) {
   if (!meta) {
     const nameText = itemEl.querySelector('.bili-dyn-title__text')?.textContent?.trim() || ''
     const timeText = itemEl.querySelector('.bili-dyn-time')?.textContent?.trim() || ''
-    for (const candidate of passiveStore.dynamics.values()) {
-      if (candidate.name && candidate.name === nameText) {
-        if (
-          !timeText ||
-          !candidate.pubTime ||
-          timeText.includes(candidate.pubTime) ||
-          candidate.pubTime.includes(timeText)
-        ) {
-          meta = candidate
-          break
-        }
-      }
-    }
+    meta = passiveStore.findDynamicByNameAndTime(nameText, timeText)
   }
 
   const avatarLink = [...itemEl.querySelectorAll('a[href*="space.bilibili.com/"]')].find(
@@ -467,8 +455,17 @@ export function initDynamicModule(): SurfaceModule {
     }
   })
 
+  function isDynamicEligiblePage(): boolean {
+    const host = location.hostname
+    if (host === 't.bilibili.com' || host.startsWith('space.bilibili.com')) {
+      return true
+    }
+    const p = location.pathname
+    return p.startsWith('/opus/') || /^\/read\/cv\d+/i.test(p) || p.startsWith('/v/topic/')
+  }
+
   function refresh() {
-    if (destroyed) {
+    if (destroyed || !isDynamicEligiblePage()) {
       return
     }
     scanDynamicItems()

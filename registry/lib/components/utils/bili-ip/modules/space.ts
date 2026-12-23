@@ -6,7 +6,7 @@ import { createIpBadge, removeBadge, upsertBadge } from '../ui/badge'
 const SLOT_KEY = 'space-home-ip'
 
 export interface SurfaceModule {
-  refresh: () => void
+  refresh: (opts?: { force?: boolean }) => void
   destroy: () => void
 }
 

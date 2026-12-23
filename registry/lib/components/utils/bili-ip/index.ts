@@ -1,6 +1,7 @@
 import { defineComponentMetadata } from '@/components/define'
 import { addComponentListener, removeComponentListener } from '@/core/settings'
 import { refreshAll, startBiliIp, stopBiliIp } from './core/controller'
+import { invalidateBiliIpOptionsCache } from './core/env'
 import { options } from './options'
 
 const OPTION_KEYS = [
@@ -19,7 +20,10 @@ const entry = () => {
   for (const key of OPTION_KEYS) {
     const path = `biliIp.${key}`
     if (!optionListeners.has(path)) {
-      const listener = () => refreshAll()
+      const listener = () => {
+        invalidateBiliIpOptionsCache()
+        refreshAll({ force: true })
+      }
       optionListeners.set(path, listener)
       addComponentListener(path, listener)
     }

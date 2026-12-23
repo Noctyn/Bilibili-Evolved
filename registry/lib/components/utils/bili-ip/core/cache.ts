@@ -6,6 +6,7 @@ export const TTL_DYN_IP = 7 * 24 * 60 * 60 * 1000
 
 const CACHE_STORAGE_KEY = 'bili_ip_cache_v1'
 const MAX_PERSISTED_ENTRIES = 600
+const DEFAULT_FLUSH_DELAY_MS = 1500
 
 interface CacheEntry {
   val: unknown
@@ -15,14 +16,44 @@ interface CacheEntry {
 export class TtlCache {
   private maxMemory: number
   private persist: boolean
+  private flushDelayMs: number
   private mem: Map<string, CacheEntry>
   private loaded: boolean
+  private dirty: boolean
+  private flushTimer: ReturnType<typeof setTimeout> | null
+  private unloadHooked: boolean
 
-  constructor(opts: { maxMemory?: number; persist?: boolean } = {}) {
+  constructor(opts: { maxMemory?: number; persist?: boolean; flushDelayMs?: number } = {}) {
     this.maxMemory = opts.maxMemory || 1200
     this.persist = opts.persist !== false
+    this.flushDelayMs = opts.flushDelayMs !== undefined ? opts.flushDelayMs : DEFAULT_FLUSH_DELAY_MS
     this.mem = new Map()
     this.loaded = false
+    this.dirty = false
+    this.flushTimer = null
+    this.unloadHooked = false
+  }
+
+  private bindUnloadFlush() {
+    if (!this.persist || this.unloadHooked) {
+      return
+    }
+    this.unloadHooked = true
+    const onFlush = () => {
+      if (this.dirty) {
+        this.flushNow()
+      }
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('pagehide', onFlush)
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+          onFlush()
+        }
+      })
+    }
   }
 
   private ensureLoaded() {
@@ -33,6 +64,7 @@ export class TtlCache {
     if (!this.persist) {
       return
     }
+    this.bindUnloadFlush()
     const raw = gmGetCache<Record<string, CacheEntry> | null>(CACHE_STORAGE_KEY, null)
     if (raw && typeof raw === 'object') {
       const now = Date.now()
@@ -48,6 +80,7 @@ export class TtlCache {
     if (!this.persist) {
       return
     }
+    this.dirty = false
     const now = Date.now()
     const obj: Record<string, CacheEntry> = {}
     const entries = [...this.mem.entries()].filter(([, e]) => e.exp > now)
@@ -56,6 +89,37 @@ export class TtlCache {
       obj[k] = e
     }
     gmSetCache(CACHE_STORAGE_KEY, obj)
+  }
+
+  private scheduleFlush() {
+    if (!this.persist) {
+      return
+    }
+    this.bindUnloadFlush()
+    this.dirty = true
+    if (this.flushDelayMs <= 0) {
+      this.flush()
+      return
+    }
+    if (this.flushTimer !== null) {
+      return
+    }
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = null
+      if (this.dirty) {
+        this.flush()
+      }
+    }, this.flushDelayMs)
+  }
+
+  flushNow() {
+    if (this.flushTimer !== null) {
+      clearTimeout(this.flushTimer)
+      this.flushTimer = null
+    }
+    if (this.dirty) {
+      this.flush()
+    }
   }
 
   get<T = unknown>(key: string): T | undefined {
@@ -85,10 +149,15 @@ export class TtlCache {
         this.mem.delete(firstKey)
       }
     }
-    this.flush()
+    this.scheduleFlush()
   }
 
   clear() {
+    if (this.flushTimer !== null) {
+      clearTimeout(this.flushTimer)
+      this.flushTimer = null
+    }
+    this.dirty = false
     this.mem.clear()
     this.loaded = true
     if (this.persist) {

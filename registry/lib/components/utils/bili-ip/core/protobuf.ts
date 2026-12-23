@@ -32,8 +32,11 @@ export function pbBytes(fieldNo: number, bytes: Uint8Array): Uint8Array {
   return pbConcat(pbVarint((fieldNo << 3) | 2), pbVarint(bytes.length), bytes)
 }
 
+const textEncoder = new TextEncoder()
+const textDecoder = new TextDecoder()
+
 export function pbStr(fieldNo: number, str: string): Uint8Array {
-  return pbBytes(fieldNo, new TextEncoder().encode(str))
+  return pbBytes(fieldNo, textEncoder.encode(str))
 }
 
 export function pbInt(fieldNo: number, val: number | bigint): Uint8Array {
@@ -134,7 +137,7 @@ export function extractDynDetailLocationFromGrpc(rawBuffer: ArrayBuffer | Uint8A
     const authorFields = pbDecodeFields(authorField.value)
     const locField = authorFields.find(f => f.fieldNo === 14 && f.wireType === 2)
     if (locField && locField.value instanceof Uint8Array) {
-      return new TextDecoder().decode(locField.value)
+      return textDecoder.decode(locField.value)
     }
   }
   return ''

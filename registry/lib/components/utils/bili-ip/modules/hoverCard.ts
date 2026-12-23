@@ -8,6 +8,8 @@ import { ensureShadowStyle } from '../ui/styles'
 import type { SurfaceModule } from './space'
 
 const HOVER_SLOT = 'hover-home-ip'
+const LIGHT_HOVER_TRIGGER_SELECTOR =
+  'a[href*="space.bilibili.com/"], [data-user-profile-id], .header-avatar-wrap'
 
 function extractHoverTargetFromComposedPath(
   path: EventTarget[],
@@ -33,6 +35,39 @@ function extractHoverTargetFromComposedPath(
       if (mid) {
         return { mid, el: node }
       }
+    }
+  }
+  return null
+}
+
+function extractHoverTargetFromEvent(e: PointerEvent): { mid: string; el: Element } | null {
+  const { target } = e
+  if (!(target instanceof Element)) {
+    return null
+  }
+  if (target.shadowRoot && typeof e.composedPath === 'function') {
+    return extractHoverTargetFromComposedPath(e.composedPath())
+  }
+  const match = target.closest(LIGHT_HOVER_TRIGGER_SELECTOR)
+  if (!match) {
+    return null
+  }
+  const pid = match.getAttribute('data-user-profile-id')
+  if (pid && /^\d+$/.test(pid)) {
+    return { mid: pid, el: match }
+  }
+  const href = match.getAttribute('href')
+  if (href && href.includes('space.bilibili.com/')) {
+    const mid = extractMidFromUrl(href)
+    if (mid) {
+      return { mid, el: match }
+    }
+  }
+  if (match.classList?.contains('header-avatar-wrap')) {
+    const popLink = match.querySelector('.avatar-panel-popover a[href*="space.bilibili.com/"]')
+    const mid = extractMidFromUrl(popLink?.getAttribute('href') || '')
+    if (mid) {
+      return { mid, el: match }
     }
   }
   return null
@@ -100,7 +135,7 @@ export function initHoverCardModule({ openSettings }: { openSettings: () => void
     }
     if (!observedShadows.has(sr)) {
       observedShadows.add(sr)
-      ensureShadowStyle(sr)
+      ensureShadowStyle(sr, 'card')
       const mo = new MutationObserver(() => {
         if (!destroyed) {
           updateShadowProfileCard(el)
@@ -144,7 +179,9 @@ export function initHoverCardModule({ openSettings }: { openSettings: () => void
 
     const cached = getCachedHomeIp(mid)
     if (cached) {
-      upsertBadge(contentEl, HOVER_SLOT, buildCardBadge(cached, 'card-row', uidDisplay))
+      upsertBadge(contentEl, HOVER_SLOT, buildCardBadge(cached, 'card-row', uidDisplay), {
+        shadowVariant: 'card',
+      })
       return
     }
 
@@ -153,6 +190,7 @@ export function initHoverCardModule({ openSettings }: { openSettings: () => void
       contentEl,
       HOVER_SLOT,
       buildCardBadge({ status: 'loading' }, 'card-row', uidDisplay),
+      { shadowVariant: 'card' },
     )
 
     let res: HomeIpResult
@@ -189,6 +227,7 @@ export function initHoverCardModule({ openSettings }: { openSettings: () => void
       curContent,
       HOVER_SLOT,
       buildCardBadge(res, 'card-row', curSettings.showUidInCard ? mid : ''),
+      { shadowVariant: 'card' },
     )
   }
 
@@ -434,7 +473,7 @@ export function initHoverCardModule({ openSettings }: { openSettings: () => void
     if (!s.enableHoverCard || !s.accessKey) {
       return
     }
-    const found = extractHoverTargetFromComposedPath(e.composedPath ? e.composedPath() : [])
+    const found = extractHoverTargetFromEvent(e)
     if (!found) {
       return
     }

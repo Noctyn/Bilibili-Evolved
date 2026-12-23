@@ -1,5 +1,5 @@
 import { isHostHydrating } from '../core/hydration'
-import { ensureShadowStyle } from './styles'
+import { ensureShadowStyle, ShadowStyleVariant } from './styles'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 
@@ -266,6 +266,71 @@ export interface UpsertBadgeOptions {
   mode?: 'append' | 'after' | 'before'
   refEl?: Element | null
   extraClass?: string
+  shadowVariant?: ShadowStyleVariant
+}
+
+const typoBatchCache = new Map<string, { fontSize: string; lineHeight: string } | null>()
+let typoCacheClearScheduled = false
+
+function readInlineTypography(
+  slotKey: string,
+  refEl: Element | null | undefined,
+): { fontSize: string; lineHeight: string } | null {
+  if (!refEl || typeof getComputedStyle !== 'function') {
+    return null
+  }
+  const cacheKey = `${slotKey}|${refEl.tagName || ''}|${refEl.id || ''}|${refEl.className || ''}`
+  if (typoBatchCache.has(cacheKey)) {
+    return typoBatchCache.get(cacheKey) || null
+  }
+  let res: { fontSize: string; lineHeight: string } | null = null
+  try {
+    const cs = getComputedStyle(refEl)
+    res = {
+      fontSize: cs.fontSize || '',
+      lineHeight: cs.lineHeight && cs.lineHeight !== 'normal' ? cs.lineHeight : '',
+    }
+  } catch {
+    res = null
+  }
+  typoBatchCache.set(cacheKey, res)
+  if (!typoCacheClearScheduled) {
+    typoCacheClearScheduled = true
+    const clear = () => {
+      typoCacheClearScheduled = false
+      typoBatchCache.clear()
+    }
+    if (typeof queueMicrotask === 'function') {
+      queueMicrotask(clear)
+    } else {
+      Promise.resolve().then(clear)
+    }
+  }
+  return res
+}
+
+export function isBadgeCurrent(
+  parent: Element | null | undefined,
+  slotKey: string,
+  expectedKind: BadgeKind,
+  expectedText: string,
+  opts: { mode?: 'append' | 'after' | 'before' } = {},
+): boolean {
+  if (!parent || !parent.isConnected) {
+    return false
+  }
+  const searchRoot: ParentNode =
+    (opts.mode === 'after' || opts.mode === 'before') && parent.parentNode
+      ? parent.parentNode
+      : parent
+  const existing = searchRoot.querySelector(`[data-bili-ip-slot="${slotKey}"]`)
+  if (!existing) {
+    return false
+  }
+  return (
+    existing.getAttribute('data-bili-ip-kind') === expectedKind &&
+    existing.textContent === expectedText
+  )
 }
 
 export function upsertBadge(
@@ -279,36 +344,6 @@ export function upsertBadge(
   }
   if (isHostHydrating(parent)) {
     return false
-  }
-  const root = parent.getRootNode && parent.getRootNode()
-  if (root && root instanceof ShadowRoot) {
-    ensureShadowStyle(root)
-  }
-
-  badgeEl.setAttribute('data-bili-ip-slot', slotKey)
-  if (opts.extraClass) {
-    badgeEl.classList.add(opts.extraClass)
-  }
-
-  if (
-    opts.mode === 'after' &&
-    !badgeEl.classList.contains('bili-ip-badge--banner') &&
-    !badgeEl.classList.contains('bili-ip-badge--card-row') &&
-    !badgeEl.classList.contains('bili-ip-badge--popover-row') &&
-    !badgeEl.classList.contains('bili-ip-card-meta') &&
-    typeof getComputedStyle === 'function'
-  ) {
-    try {
-      const cs = getComputedStyle(opts.refEl || parent)
-      if (cs.fontSize) {
-        badgeEl.style.fontSize = cs.fontSize
-      }
-      if (cs.lineHeight && cs.lineHeight !== 'normal') {
-        badgeEl.style.lineHeight = cs.lineHeight
-      }
-    } catch {
-      // ignore style lookup errors
-    }
   }
 
   const searchRoot: ParentNode =
@@ -325,17 +360,43 @@ export function upsertBadge(
       ) {
         return true
       }
-      existing.replaceWith(badgeEl)
-      return true
-    }
-    if (
+    } else if (
       existing.textContent === badgeEl.textContent &&
-      existing.getAttribute('data-bili-ip-kind') === badgeEl.getAttribute('data-bili-ip-kind') &&
-      existing.style.fontSize === badgeEl.style.fontSize &&
-      existing.style.lineHeight === badgeEl.style.lineHeight
+      existing.getAttribute('data-bili-ip-kind') === badgeEl.getAttribute('data-bili-ip-kind')
     ) {
       return true
     }
+  }
+
+  const root = parent.getRootNode && parent.getRootNode()
+  if (root && root instanceof ShadowRoot) {
+    ensureShadowStyle(root, opts.shadowVariant || 'full')
+  }
+
+  badgeEl.setAttribute('data-bili-ip-slot', slotKey)
+  if (opts.extraClass) {
+    badgeEl.classList.add(opts.extraClass)
+  }
+
+  if (
+    opts.mode === 'after' &&
+    !badgeEl.classList.contains('bili-ip-badge--banner') &&
+    !badgeEl.classList.contains('bili-ip-badge--card-row') &&
+    !badgeEl.classList.contains('bili-ip-badge--popover-row') &&
+    !badgeEl.classList.contains('bili-ip-card-meta')
+  ) {
+    const typo = readInlineTypography(slotKey, opts.refEl || parent)
+    if (typo) {
+      if (typo.fontSize) {
+        badgeEl.style.fontSize = typo.fontSize
+      }
+      if (typo.lineHeight) {
+        badgeEl.style.lineHeight = typo.lineHeight
+      }
+    }
+  }
+
+  if (existing) {
     existing.replaceWith(badgeEl)
     return true
   }

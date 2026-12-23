@@ -2,7 +2,7 @@
 import { getBiliIpOptions, pageWindow } from '../core/env'
 import { passiveStore } from '../core/interceptor'
 import { extractMidFromUrl, normalizeLocation } from '../core/location'
-import { createIpBadge, removeBadge, upsertBadge } from '../ui/badge'
+import { createIpBadge, isBadgeCurrent, removeBadge, upsertBadge } from '../ui/badge'
 import { ensureShadowStyle } from '../ui/styles'
 import type { SurfaceModule } from './space'
 
@@ -13,6 +13,8 @@ const patchedBbConstructors = new WeakSet<object>()
 
 let commentHooksInstalled = false
 let commentHooksActive = false
+let litPrototypePatched = false
+let hasPendingLitFallback = false
 
 function escapeHtml(str: string): string {
   return String(str)
@@ -121,18 +123,32 @@ function updateLitActionButtons(actionsEl: any) {
     removeBadge(sr, PUB_SLOT)
     return
   }
-  const loc = getLitDataLocation(actionsEl)
+  let loc = getLitDataLocation(actionsEl)
   if (!loc) {
+    const litMeta = getLitDataMeta(actionsEl)
+    if (litMeta.rpid || litMeta.mid) {
+      loc = passiveStore.lookupReplyLocation(litMeta)
+    }
+  }
+  if (!loc) {
+    hasPendingLitFallback = true
     return
   }
-  ensureShadowStyle(sr)
+  const label = `IP属地：${loc}`
+  if (isBadgeCurrent(pubdate, PUB_SLOT, 'publish', label, { mode: 'after' })) {
+    return
+  }
+  ensureShadowStyle(sr, 'comment')
   const badge = createIpBadge({
     kind: 'publish',
     location: loc,
     surface: 'inline',
-    tooltip: `IP属地：${loc}`,
+    tooltip: label,
   })
-  upsertBadge(pubdate, PUB_SLOT, badge, { mode: 'after' })
+  const ok = upsertBadge(pubdate, PUB_SLOT, badge, { mode: 'after', shadowVariant: 'comment' })
+  if (!ok) {
+    hasPendingLitFallback = true
+  }
 }
 
 function patchLitActionButtonsClass(ctor: any) {
@@ -141,6 +157,7 @@ function patchLitActionButtonsClass(ctor: any) {
     return ctor
   }
   patchedLitPrototypes.add(proto)
+  litPrototypePatched = true
   const origUpdate = proto.update
   proto.update = function patchedUpdate(...args: any[]) {
     const res = origUpdate.apply(this, args)
@@ -273,23 +290,32 @@ function extractRendererDomMeta(rendererEl: Element) {
 
 export function initCommentsModule(): SurfaceModule {
   let scheduled = false
+  let pendingForceScan = false
   let scanTimer: ReturnType<typeof setTimeout> | null = null
   let destroyed = false
   let observedRoots = new WeakSet<Node>()
   const observers = new Set<MutationObserver>()
 
-  let scanRef: ((root: Document | ShadowRoot | Element, enabled: boolean) => void) | null = null
+  let refreshRef: ((opts?: { force?: boolean }) => void) | null = null
 
-  function scheduleScan() {
-    if (destroyed || scheduled) {
+  function scheduleScan(force = false) {
+    if (destroyed) {
+      return
+    }
+    if (force) {
+      pendingForceScan = true
+    }
+    if (scheduled) {
       return
     }
     scheduled = true
     scanTimer = setTimeout(() => {
       scanTimer = null
       scheduled = false
-      if (!destroyed && scanRef) {
-        scanRef(document, getBiliIpOptions().enableComments)
+      const useForce = pendingForceScan
+      pendingForceScan = false
+      if (!destroyed && refreshRef) {
+        refreshRef({ force: useForce })
       }
     }, 120)
   }
@@ -299,11 +325,8 @@ export function initCommentsModule(): SurfaceModule {
       return
     }
     observedRoots.add(root)
-    if (root instanceof ShadowRoot) {
-      ensureShadowStyle(root)
-    }
     const mo = new MutationObserver(() => {
-      scheduleScan()
+      scheduleScan(false)
     })
     mo.observe(root, { childList: true, subtree: true })
     observers.add(mo)
@@ -314,11 +337,15 @@ export function initCommentsModule(): SurfaceModule {
     if (!sr) {
       return
     }
-    observeRoot(sr)
+    if (!litPrototypePatched) {
+      observeRoot(sr)
+    }
 
     const actions = sr.querySelector('bili-comment-action-buttons-renderer')
     if (actions && actions.shadowRoot) {
-      observeRoot(actions.shadowRoot)
+      if (!litPrototypePatched) {
+        observeRoot(actions.shadowRoot)
+      }
       const pubdate = actions.shadowRoot.querySelector('#pubdate')
       if (!pubdate) {
         return
@@ -340,50 +367,23 @@ export function initCommentsModule(): SurfaceModule {
         })
       }
       if (loc) {
-        ensureShadowStyle(actions.shadowRoot)
+        const label = `IP属地：${loc}`
+        if (isBadgeCurrent(pubdate, PUB_SLOT, 'publish', label, { mode: 'after' })) {
+          return
+        }
+        ensureShadowStyle(actions.shadowRoot, 'comment')
         const badge = createIpBadge({
           kind: 'publish',
           location: loc,
           surface: 'inline',
-          tooltip: `IP属地：${loc}`,
+          tooltip: label,
         })
-        upsertBadge(pubdate, PUB_SLOT, badge, { mode: 'after' })
+        upsertBadge(pubdate, PUB_SLOT, badge, { mode: 'after', shadowVariant: 'comment' })
       }
     }
   }
 
-  function scanShadowTree(root: Document | ShadowRoot | Element, enabled: boolean) {
-    if (destroyed || !root) {
-      return
-    }
-    observeRoot(root)
-
-    const hosts = root.querySelectorAll('bili-comments')
-    for (const h of hosts) {
-      if (h.shadowRoot) {
-        scanShadowTree(h.shadowRoot, enabled)
-      }
-    }
-
-    const threads = root.querySelectorAll('bili-comment-thread-renderer')
-    for (const t of threads) {
-      if (t.shadowRoot) {
-        scanShadowTree(t.shadowRoot, enabled)
-      }
-    }
-
-    const repliesBoxes = root.querySelectorAll('bili-comment-replies-renderer')
-    for (const rb of repliesBoxes) {
-      if (rb.shadowRoot) {
-        scanShadowTree(rb.shadowRoot, enabled)
-      }
-    }
-
-    const renderers = root.querySelectorAll('bili-comment-renderer, bili-comment-reply-renderer')
-    for (const r of renderers) {
-      processCommentRenderer(r, enabled)
-    }
-
+  function scanLegacyItems(root: Document | ShadowRoot | Element, enabled: boolean) {
     const legacyItems = root.querySelectorAll('.reply-item, .sub-reply-item, .list-item')
     for (const item of legacyItems) {
       const timeEl = item.querySelector(
@@ -414,31 +414,84 @@ export function initCommentsModule(): SurfaceModule {
         })
       }
       if (loc) {
+        const label = `IP属地：${loc}`
+        if (isBadgeCurrent(timeEl, PUB_SLOT, 'publish', label, { mode: 'after' })) {
+          continue
+        }
         const badge = createIpBadge({
           kind: 'publish',
           location: loc,
           surface: 'inline',
-          tooltip: `IP属地：${loc}`,
+          tooltip: label,
         })
         upsertBadge(timeEl, PUB_SLOT, badge, { mode: 'after' })
       }
     }
   }
 
-  scanRef = scanShadowTree
-
-  const unsub = passiveStore.onUpdate(kind => {
-    if (!destroyed && kind === 'reply') {
-      scheduleScan()
+  function scanShadowTree(root: Document | ShadowRoot | Element, enabled: boolean) {
+    if (destroyed || !root) {
+      return
     }
-  })
+    if (!litPrototypePatched) {
+      observeRoot(root)
+    }
 
-  function refresh() {
+    const hosts = root.querySelectorAll('bili-comments')
+    for (const h of hosts) {
+      if (h.shadowRoot) {
+        scanShadowTree(h.shadowRoot, enabled)
+      }
+    }
+
+    const threads = root.querySelectorAll('bili-comment-thread-renderer')
+    for (const t of threads) {
+      if (t.shadowRoot) {
+        scanShadowTree(t.shadowRoot, enabled)
+      }
+    }
+
+    const repliesBoxes = root.querySelectorAll('bili-comment-replies-renderer')
+    for (const rb of repliesBoxes) {
+      if (rb.shadowRoot) {
+        scanShadowTree(rb.shadowRoot, enabled)
+      }
+    }
+
+    const renderers = root.querySelectorAll('bili-comment-renderer, bili-comment-reply-renderer')
+    for (const r of renderers) {
+      processCommentRenderer(r, enabled)
+    }
+
+    scanLegacyItems(root, enabled)
+  }
+
+  function refresh({ force = false }: { force?: boolean } = {}) {
     if (destroyed) {
       return
     }
-    scanShadowTree(document, getBiliIpOptions().enableComments)
+    const enabled = getBiliIpOptions().enableComments
+    if (force || !litPrototypePatched || hasPendingLitFallback) {
+      hasPendingLitFallback = false
+      scanShadowTree(document, enabled)
+      return
+    }
+    scanLegacyItems(document, enabled)
   }
+
+  refreshRef = refresh
+
+  const unsub = passiveStore.onUpdate(kind => {
+    if (!destroyed && kind === 'reply') {
+      if (
+        !litPrototypePatched ||
+        hasPendingLitFallback ||
+        document.querySelector('.reply-item, .sub-reply-item, .list-item')
+      ) {
+        scheduleScan(hasPendingLitFallback)
+      }
+    }
+  })
 
   return {
     refresh,
@@ -449,6 +502,7 @@ export function initCommentsModule(): SurfaceModule {
         scanTimer = null
       }
       scheduled = false
+      pendingForceScan = false
       for (const mo of observers) {
         mo.disconnect()
       }
