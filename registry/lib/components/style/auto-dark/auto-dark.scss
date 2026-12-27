@@ -51,7 +51,6 @@ html.bili-auto-dark-ready:not(.dark) {
 
 html.bili-auto-dark-ready.dark {
   color-scheme: dark;
-  background-color: var(--graph_bg_regular, #17181a);
 }
 
 /* 注入到 B 站原生主题子菜单的「跟随系统」行（样式其余部分继承自官方条目） */
